@@ -1,1 +1,13 @@
 .superpowers/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.onnx
+
+# Data never goes to git
+data/**
+!data/**/
+!data/**/.gitkeep
+results/cache/

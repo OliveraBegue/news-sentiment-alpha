@@ -1,0 +1,49 @@
+[project]
+name = "nsa"
+version = "0.1.0"
+description = "News sentiment and future stock returns: a look-ahead-free research pipeline."
+license = "MIT"
+readme = "README.md"
+authors = [
+    { name = "OliveraBegue", email = "volivera995@gmail.com" }
+]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "duckdb>=2.0.1",
+    "huggingface-hub>=2.5.0",
+    "matplotlib>=3.11.2",
+    "numpy>=2.5.5",
+    "pandas>=3.1.2",
+    "pandas-market-calendars>=5.7.0",
+    "pandera>=0.36.0",
+    "pyarrow>=26.0.1",
+    "pydantic>=2.14.4",
+    "pyyaml>=6.0.4",
+    "requests>=2.34.2",
+    "typer>=0.29.3",
+    "yfinance>=1.8.0",
+]
+
+[project.scripts]
+nsa = "nsa.cli:app"
+
+[build-system]
+requires = ["uv_build>=0.13.3,<0.14.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "hypothesis>=6.170.27",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+]
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = ["slow: tests that need network access or real data (deselect with -m 'not slow')"]
