@@ -47,4 +47,7 @@ select = ["E", "F", "I", "B", "UP"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+filterwarnings = [
+    "ignore:The 'generic' unit for NumPy timedelta:DeprecationWarning",
+]
 markers = ["slow: tests that need network access or real data (deselect with -m 'not slow')"]
