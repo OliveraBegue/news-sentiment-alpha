@@ -42,6 +42,13 @@ def time_precision_table(news: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def _norm_publisher(value: object) -> object:
+    """Strip and collapse internal whitespace; blank strings become null."""
+    if not isinstance(value, str):
+        return value
+    return " ".join(value.split()) or None
+
+
 def hour_histogram(news: pd.DataFrame, by: str = "publisher") -> pd.DataFrame:
     """Counts per hour of day (index 0-23, one column per ``by`` value) of ``ts_source``.
 
@@ -49,7 +56,10 @@ def hour_histogram(news: pd.DataFrame, by: str = "publisher") -> pd.DataFrame:
     values are labelled ``<null>``.
     """
     timed = news[_has_time(news["ts_source"])]
-    group = timed[by].astype("object").where(timed[by].notna(), _NULL_LABEL)
+    values = timed[by].astype("object")
+    if by == "publisher":
+        values = values.map(_norm_publisher)
+    group = values.where(values.notna(), _NULL_LABEL)
     counts = pd.crosstab(timed["ts_source"].dt.hour, group)
     return counts.reindex(range(24), fill_value=0).rename_axis("hour")
 
@@ -60,6 +70,22 @@ def _sign_hits(sign: pd.Series, ret: pd.Series) -> tuple[int, float]:
     if n == 0:
         return 0, float("nan")
     return n, float(((ret[ok] > 0) == (sign[ok] > 0)).mean())
+
+
+_COLUMNS = [
+    "tz",
+    "n_candidates",
+    "n_out_of_price_range",
+    "n_tickers_absent",
+    "n_assigned",
+    "n_dedup",
+    "n_unmatched",
+    "n_zero_or_nan_ret",
+    "n",
+    "hit_rate_same",
+    "n_prev",
+    "hit_rate_prev",
+]
 
 
 def reaction_test(
@@ -79,37 +105,63 @@ def reaction_test(
     a headline describing an intraday move belongs to the session it was published in,
     so a wrong timezone shifts the match to the adjacent session. Pure measurement.
 
-    One row per candidate: ``tz``, ``n`` / ``hit_rate_same``, ``n_prev`` / ``hit_rate_prev``
-    (zero returns and missing returns are dropped from each n).
+    Headlines are deduplicated on (ticker_raw, headline_hash, assigned session) before
+    the hit rates (``title`` stands in when there is no ``headline_hash`` column).
+
+    One row per candidate. Accounting, so a high hit rate cannot hide a selected subset:
+    ``n_candidates`` timed pattern matches; ``n_out_of_price_range`` of them outside the
+    price date span; ``n_tickers_absent`` distinct candidate tickers missing from prices;
+    ``n_assigned`` in range with a session; ``n_dedup`` after deduplication;
+    ``n_unmatched`` without a price row in the assigned session; ``n_zero_or_nan_ret``
+    with a zero or NaN return; ``n`` / ``hit_rate_same`` the rest; ``n_prev`` /
+    ``hit_rate_prev`` the same for the previous session.
     """
     rets = daily_returns(prices)[["ticker_raw", "date", "ret_cc"]]
-    lo, hi = rets["date"].min(), rets["date"].max()
     cand = news[_has_time(news["ts_source"])]
     found = cand["title"].str.extract(f"(?i){pattern}", expand=True)[0].str.lower()
     cand = cand.assign(sign=found.map({"higher": 1, "lower": -1}))
     cand = cand[cand["sign"].notna()]
-    day = cand["ts_source"].dt.normalize()
-    cand = cand[(day >= lo - timedelta(days=2)) & (day <= hi + timedelta(days=2))]
-    rows = []
-    if len(cand) and len(rets):
+    hash_col = "headline_hash" if "headline_hash" in cand.columns else "title"
+    n_cand = len(cand)
+    absent = int((~cand["ticker_raw"].drop_duplicates().isin(set(rets["ticker_raw"]))).sum())
+    sessions = None
+    if len(rets):
+        lo, hi = rets["date"].min(), rets["date"].max()
+        day = cand["ts_source"].dt.normalize()
+        in_range = (day >= lo - timedelta(days=2)) & (day <= hi + timedelta(days=2))
+        cand = cand[in_range]
         sessions = trading_sessions(
             (lo - timedelta(days=14)).date(), (hi + timedelta(days=14)).date()
         )
+    else:
+        cand = cand.iloc[0:0]
+    n_out = n_cand - len(cand)
+    rows = []
     for tz in candidate_tzs:
-        if len(cand) == 0 or len(rets) == 0:
-            rows.append((tz, 0, np.nan, 0, np.nan))
+        base = (tz, n_cand, n_out, absent)
+        if len(cand) == 0:
+            rows.append((*base, 0, 0, 0, 0, 0, np.nan, 0, np.nan))
             continue
         assigned = assign_session(cand["ts_source"], sessions, tz, cutoff, market_tz)
-        pos = np.searchsorted(sessions.to_numpy(), assigned.to_numpy(dtype="datetime64[ns]"))
-        prev = pd.Series(pd.NaT, index=cand.index, dtype="datetime64[ns]")
-        has_prev = assigned.notna().to_numpy() & (pos > 0)
+        ok = assigned.notna()
+        work = cand[ok].assign(session=assigned[ok], hash=cand.loc[ok, hash_col])
+        n_assigned = len(work)
+        work = work.drop_duplicates(["ticker_raw", "hash", "session"])
+        pos = np.searchsorted(sessions.to_numpy(), work["session"].to_numpy(dtype="datetime64[ns]"))
+        prev = pd.Series(pd.NaT, index=work.index, dtype="datetime64[ns]")
+        has_prev = pos > 0
         prev[has_prev] = sessions[pos[has_prev] - 1]
         res = []
-        for sess in (assigned, prev):
+        for sess in (work["session"], prev):
             key = pd.DataFrame(
-                {"ticker_raw": cand["ticker_raw"], "date": sess, "sign": cand["sign"]}
+                {"ticker_raw": work["ticker_raw"], "date": sess, "sign": work["sign"]}
             ).dropna(subset=["date"])
-            m = key.merge(rets, on=["ticker_raw", "date"], how="left")
-            res.append(_sign_hits(m["sign"], m["ret_cc"]))
-        rows.append((tz, res[0][0], res[0][1], res[1][0], res[1][1]))
-    return pd.DataFrame(rows, columns=["tz", "n", "hit_rate_same", "n_prev", "hit_rate_prev"])
+            m = key.merge(rets, on=["ticker_raw", "date"], how="left", indicator=True)
+            res.append((m, _sign_hits(m["sign"], m["ret_cc"])))
+        m_same = res[0][0]
+        unmatched = int((m_same["_merge"] == "left_only").sum())
+        bad = (m_same["_merge"] == "both") & (m_same["ret_cc"].isna() | (m_same["ret_cc"] == 0))
+        rows.append(
+            (*base, n_assigned, len(work), unmatched, int(bad.sum()), *res[0][1], *res[1][1])
+        )
+    return pd.DataFrame(rows, columns=_COLUMNS)

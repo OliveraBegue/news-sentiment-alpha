@@ -177,7 +177,7 @@ def data_tz_audit(
     precision = time_precision_table(light)
     del light
     timed = con.sql(
-        f"SELECT ts_source, ticker_raw, title, publisher, source_file FROM {src} "
+        f"SELECT ts_source, ticker_raw, title, headline_hash, publisher, source_file FROM {src} "
         f"WHERE ts_source < TIMESTAMP '{holdout}' AND ts_source != date_trunc('day', ts_source)"
     ).df()
     prices = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
@@ -186,10 +186,8 @@ def data_tz_audit(
     out.mkdir(parents=True, exist_ok=True)
     precision.to_csv(out / "time_precision.csv", index=False)
     hour_histogram(timed, by="source_file").to_csv(out / "hour_histogram.csv")
-    top = timed["publisher"].value_counts().head(30).index
-    hour_histogram(timed[timed["publisher"].isin(top)]).to_csv(
-        out / "hour_histogram_by_publisher.csv"
-    )
+    by_pub = hour_histogram(timed)
+    by_pub[by_pub.sum().nlargest(30).index].to_csv(out / "hour_histogram_by_publisher.csv")
     result = reaction_test(
         timed,
         prices,

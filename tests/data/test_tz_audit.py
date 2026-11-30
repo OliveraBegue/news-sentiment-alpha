@@ -122,3 +122,31 @@ def test_reaction_test_custom_cutoff_accepted():
     news, prices, _ = _synthetic("UTC", 19, target_offset=0)
     res = reaction_test(news, prices, ["UTC"], cutoff=time(15, 30))
     assert list(res["tz"]) == ["UTC"]
+
+
+def test_reaction_test_accounting_and_dedup():
+    news, prices, _ = _synthetic("UTC", 19, target_offset=0)
+    dup = news.iloc[[0]].copy()
+    ghost = news.iloc[[1]].copy()
+    ghost["ticker_raw"] = "NOPE"
+    news = pd.concat([news, dup, ghost], ignore_index=True)
+    res = reaction_test(news, prices, ["UTC"]).iloc[0]
+    assert res["n_candidates"] == 152
+    assert res["n_tickers_absent"] == 1
+    assert res["n_assigned"] == 152
+    assert res["n_dedup"] == 152 - 1  # the exact duplicate row collapses
+    assert res["n_unmatched"] == 1  # NOPE has no price row
+    assert res["n"] == 150
+    assert res["n"] + res["n_unmatched"] + res["n_zero_or_nan_ret"] == res["n_dedup"]
+
+
+def test_hour_histogram_normalizes_publisher_whitespace():
+    news = pd.DataFrame(
+        {
+            "ts_source": pd.to_datetime(["2015-01-05 10:00", "2015-01-05 11:00"]),
+            "publisher": ["Seeking  Alpha", " Seeking Alpha "],
+        }
+    )
+    out = hour_histogram(news)
+    assert list(out.columns) == ["Seeking Alpha"]
+    assert out.to_numpy().sum() == 2
