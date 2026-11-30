@@ -1,0 +1,138 @@
+"""News ingestion: CSV -> year-partitioned Parquet, with full row accounting."""
+
+import hashlib
+import json
+from pathlib import Path
+
+import duckdb
+import pandas as pd
+import pytest
+
+from nsa.data.news import IngestReport, headline_hash, ingest_news, normalize_title
+from nsa.data.schemas import NewsSchema
+
+FIX = Path(__file__).resolve().parents[1] / "fixtures"
+ALL_EXT = FIX / "fnspid_all_external_sample.csv"
+NASDAQ = FIX / "fnspid_nasdaq_sample.csv"
+
+TRICKY = [
+    "Fed \u2018hikes\u2019   rates",
+    "\u201cQuoted\u201d \u2019s",
+    "\tTabs\tand   spaces\t",
+    "  LEADING and trailing  ",
+    "Caf\u00e9 \u00c9T\u00c9 \u00dcber",
+    "already normal",
+    "",
+]
+
+
+@pytest.fixture(scope="module")
+def result(tmp_path_factory):
+    out = tmp_path_factory.mktemp("news") / "processed"
+    rep = ingest_news([ALL_EXT, NASDAQ], out)
+    return rep, out
+
+
+def _read(out: Path) -> pd.DataFrame:
+    return pd.read_parquet(out)
+
+
+def test_normalize_title_cases():
+    assert normalize_title("Fed \u2018hikes\u2019   rates") == "fed 'hikes' rates"
+    assert normalize_title("\u201cQuoted\u201d") == '"quoted"'
+    assert normalize_title("\tA\tB  ") == "a b"
+    assert normalize_title("  Caf\u00e9 \u00c9T\u00c9 ") == "caf\u00e9 \u00e9t\u00e9"
+    assert normalize_title("   ") == ""
+
+
+def test_headline_hash_matches_sha1_utf8():
+    for t in TRICKY:
+        n = normalize_title(t)
+        assert headline_hash(n) == hashlib.sha1(n.encode("utf-8")).hexdigest()
+
+
+def test_sql_hash_and_python_hash_agree_for_non_ascii():
+    n = normalize_title("Caf\u00e9 \u00c9T\u00c9 \u00dcber \u2019x\u2019")
+    sql = duckdb.sql("SELECT sha1(?)", params=[n]).fetchall()[0][0]
+    assert sql == headline_hash(n)
+
+
+def test_ingest_counts_match(result):
+    rep, _ = result
+    assert rep.rows_read == 53
+    assert rep.rows_rejected == 2  # one malformed CSV row + one unparseable date
+    assert rep.rows_null_ticker == 1
+    assert rep.rows_empty_title == 1
+    assert rep.rows_duplicate == 2  # one in-file exact dup + one cross-file dup
+    assert rep.rows_written == 47
+    assert rep.rows_written == (
+        rep.rows_read
+        - rep.rows_rejected
+        - rep.rows_null_ticker
+        - rep.rows_empty_title
+        - rep.rows_duplicate
+    )
+
+
+def test_by_file_uses_file_names(result):
+    rep, _ = result
+    assert rep.by_file == {ALL_EXT.name: 24, NASDAQ.name: 23}
+
+
+def test_multiline_article_does_not_break_rows(result):
+    _, out = result
+    df = _read(out)
+    nas = df[df.source_file == NASDAQ.name]
+    assert len(nas) == 23
+    assert nas.ticker_raw.isin({"AAPL", "NVDA", "AMD", "RMS"}).all()
+    assert (nas.title_norm != "").all()
+
+
+def test_same_title_different_ticker_kept(result):
+    _, out = result
+    df = _read(out)
+    shared = df[df.title_norm == "shared headline"]
+    assert sorted(shared.ticker_raw) == ["AAPL", "MSFT"]  # AAPL from file 1 only
+    same = df[df.title_norm == "same story other ticker"]
+    assert sorted(same.ticker_raw) == ["AAPL", "NVDA"]
+
+
+def test_cross_file_duplicate_counted_once(result):
+    _, out = result
+    df = _read(out)
+    aapl = df[(df.title_norm == "shared headline") & (df.ticker_raw == "AAPL")]
+    assert len(aapl) == 1
+    assert aapl.source_file.iloc[0] == ALL_EXT.name
+
+
+def test_output_validates_schema(result):
+    _, out = result
+    df = _read(out).drop(columns="year")
+    NewsSchema.validate(df)
+    assert df.publisher.isna().sum() >= 2
+    cafe = df[df.title_norm.str.startswith("caf")].iloc[0]
+    assert cafe.title_norm == 'caf\u00e9 "ouverture" \u00e9t\u00e9'
+    assert cafe.headline_hash == hashlib.sha1(cafe.title_norm.encode()).hexdigest()
+
+
+def test_partitioned_by_year(result):
+    _, out = result
+    years = sorted(p.name for p in out.glob("year=*"))
+    assert years == ["year=2020", "year=2021", "year=2022", "year=2023"]
+    df = _read(out)
+    assert (df.ts_source.dt.year.astype(int) == df.year.astype(int)).all()
+
+
+def test_report_json_roundtrip(result, tmp_path):
+    rep, _ = result
+    p = tmp_path / "r" / "report.json"
+    rep.save(p)
+    assert IngestReport(**json.loads(p.read_text())) == rep
+
+
+def test_rerun_is_idempotent(tmp_path):
+    out = tmp_path / "o"
+    a = ingest_news([ALL_EXT, NASDAQ], out)
+    b = ingest_news([ALL_EXT, NASDAQ], out)
+    assert a == b
+    assert len(_read(out)) == 47

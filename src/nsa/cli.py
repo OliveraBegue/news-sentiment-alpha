@@ -1,5 +1,7 @@
 """Command-line interface for nsa."""
 
+import json
+from dataclasses import asdict
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated
@@ -56,3 +58,28 @@ def data_download(
     for path in paths:
         entry = dl.manifest_entry(raw, path)
         typer.echo(f"{entry['file']}  {entry['bytes']} bytes  sha256={entry['sha256'][:12]}")
+
+
+@data_app.command("ingest-news")
+def data_ingest_news() -> None:
+    """Ingest FNSPID news CSVs into year-partitioned Parquet and save the ingest report."""
+    from nsa.config import load_settings
+    from nsa.data.news import ingest_news
+
+    settings = load_settings()
+    src = settings.paths.raw / "fnspid" / "Stock_news"
+    csvs = [src / "All_external.csv", src / "nasdaq_exteral_data.csv"]
+    missing = [p for p in csvs if not p.is_file()]
+    if missing:
+        raise typer.BadParameter(f"missing input files: {', '.join(map(str, missing))}")
+    report = ingest_news(
+        csvs,
+        settings.paths.processed / "news",
+        tmp_dir=settings.paths.interim / "duckdb_tmp",
+    )
+    out = settings.paths.results / "ingest_news_report.json"
+    report.save(out)
+    typer.echo(json.dumps(asdict(report), indent=2))
+    if report.rows_read and report.rows_rejected / report.rows_read > 0.005:
+        typer.echo("WARNING: rejected rows exceed 0.5% of rows read; investigate.", err=True)
+        raise typer.Exit(code=1)
