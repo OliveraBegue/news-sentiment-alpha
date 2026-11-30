@@ -248,3 +248,27 @@ def data_unmatched_tickers() -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     result.to_csv(out, index=False)
     typer.echo(f"unmatched={len(result)} wrote {out}")
+
+
+@data_app.command("ingest-factors")
+def data_ingest_factors() -> None:
+    """Parse Fama-French daily factors + momentum into data/processed/factors_daily.parquet."""
+    from nsa.config import load_settings
+    from nsa.data.factors import load_ff_daily
+
+    settings = load_settings()
+    ff = settings.paths.raw / "ff"
+    factors = ff / "F-F_Research_Data_Factors_daily_CSV.zip"
+    mom = ff / "F-F_Momentum_Factor_daily_CSV.zip"
+    missing = [p for p in (factors, mom) if not p.is_file()]
+    if missing:
+        raise typer.BadParameter(f"missing input files: {', '.join(map(str, missing))}")
+    df = load_ff_daily(factors, mom)
+    out = settings.paths.processed / "factors_daily.parquet"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    df.to_parquet(out)
+    typer.echo(
+        f"rows={len(df)} range={df.index.min().date()}..{df.index.max().date()} "
+        f"dropped_factors_only={df.attrs['dropped_factors_only']} "
+        f"dropped_mom_only={df.attrs['dropped_mom_only']} wrote {out}"
+    )
