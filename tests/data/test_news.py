@@ -59,8 +59,10 @@ def test_sql_hash_and_python_hash_agree_for_non_ascii():
 
 def test_ingest_counts_match(result):
     rep, _ = result
-    assert rep.rows_read == 53
-    assert rep.rows_rejected == 2  # one malformed CSV row + one unparseable date
+    assert rep.rows_read == 54
+    assert rep.rows_rejected_csv == 1  # malformed row (too many columns)
+    assert rep.rows_rejected_date == 2  # 'not-a-date' and a date-only value
+    assert rep.rows_rejected == 3
     assert rep.rows_null_ticker == 1
     assert rep.rows_empty_title == 1
     assert rep.rows_duplicate == 2  # one in-file exact dup + one cross-file dup
@@ -136,3 +138,35 @@ def test_rerun_is_idempotent(tmp_path):
     b = ingest_news([ALL_EXT, NASDAQ], out)
     assert a == b
     assert len(_read(out)) == 47
+
+
+def test_nasdaq_index_diagnostic(result):
+    rep, _ = result
+    assert rep.nasdaq_index_max_plus_one == 24
+    assert rep.nasdaq_index_n_distinct == 24
+
+
+def test_index_diagnostic_absent_without_column(tmp_path):
+    rep = ingest_news([ALL_EXT], tmp_path / "o")
+    assert rep.nasdaq_index_max_plus_one is None
+    assert rep.nasdaq_index_n_distinct is None
+
+
+def test_many_buffer_boundaries_keep_exact_counts(tmp_path):
+    """Multiline quoted articles across many tiny scan buffers must not lose or merge rows."""
+    header = "Unnamed: 0,Date,Article_title,Stock_symbol,Url,Publisher,Author,Article,Lsa_summary"
+    para = 'Paragraph, with comma and ""quotes"" here.\n\nSecond\nthird line, ""q"" end. ' * 25
+    n = 400
+    lines = [header]
+    for i in range(n):
+        lines.append(
+            f'{i}.0,2023-05-{i % 28 + 1:02d} 10:00:00 UTC,Story {i},T{i % 7},u{i},P,,"{para}",'
+        )
+    path = tmp_path / "big.csv"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    assert path.stat().st_size > 400_000
+    rep = ingest_news([path], tmp_path / "o", buffer_size=32_768)
+    assert (rep.rows_read, rep.rows_rejected, rep.rows_written) == (n, 0, n)
+    assert rep.nasdaq_index_max_plus_one == n
+    assert rep.nasdaq_index_n_distinct == n
+    assert len(pd.read_parquet(tmp_path / "o")) == n

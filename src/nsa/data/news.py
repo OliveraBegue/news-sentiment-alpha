@@ -8,6 +8,7 @@ Nothing is ever materialized in pandas.
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import shutil
@@ -15,6 +16,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import duckdb
+import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
@@ -40,12 +42,17 @@ class IngestReport:
     """Row accounting. rows_written = read - rejected - null_ticker - empty_title - duplicate."""
 
     rows_read: int = 0
-    rows_rejected: int = 0
+    rows_rejected: int = 0  # = rows_rejected_csv + rows_rejected_date
+    rows_rejected_csv: int = 0
+    rows_rejected_date: int = 0
     rows_null_ticker: int = 0
     rows_empty_title: int = 0
     rows_duplicate: int = 0
     rows_written: int = 0
     by_file: dict[str, int] = field(default_factory=dict)
+    # Diagnostics from the nasdaq file's `Unnamed: 0` index (None when the column is absent).
+    nasdaq_index_max_plus_one: int | None = None
+    nasdaq_index_n_distinct: int | None = None
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -77,16 +84,24 @@ def _stage_file(
     idx: int,
     writer: pq.ParquetWriter,
     rep: IngestReport,
+    parallel: bool,
+    buffer_size: int | None,
 ) -> None:
     """Stream one CSV into the staging Parquet, updating the report counters."""
     rej, scan = f"rej_{idx}", f"rej_scan_{idx}"
+    with open(path, encoding="utf-8", newline="") as fh:
+        has_index = "Unnamed: 0" in next(csv.reader(fh))
+    idx_sel = ', try_cast("Unnamed: 0" AS DOUBLE) AS idx' if has_index else ""
+    extra = f", buffer_size={buffer_size}" if buffer_size else ""
     cols = ", ".join(f'"{c}"' for c in _COLUMNS)
     query = f"""
         SELECT {cols},
-               try_cast(regexp_replace(trim("Date"), ' UTC$', '') AS TIMESTAMP) AS ts
+               try_strptime(regexp_replace(trim("Date"), ' UTC$', ''),
+                            '%Y-%m-%d %H:%M:%S') AS ts{idx_sel}
         FROM read_csv(?, header=true, all_varchar=true, quote='"', escape='"',
                       ignore_errors=true, store_rejects=true,
-                      rejects_table='{rej}', rejects_scan='{scan}')
+                      rejects_table='{rej}', rejects_scan='{scan}',
+                      parallel={str(parallel).lower()}{extra})
     """
     cur = con.cursor()
     reader = cur.sql(query, params=[str(path)]).to_arrow_reader(100_000)
@@ -94,16 +109,20 @@ def _stage_file(
     good = 0
     ord_base = idx * 10**12
     seq = 0
+    idx_chunks: list[np.ndarray] = []
     for batch in reader:
         d = batch.to_pydict()
         n = batch.num_rows
         rep.rows_read += n
+        if has_index:
+            iv = np.array([v for v in d["idx"] if v is not None], dtype=np.float64)
+            idx_chunks.append(iv)
         keep: dict[str, list] = {f.name: [] for f in _STAGE_SCHEMA}
         for i in range(n):
             seq += 1
             ts = d["ts"][i]
             if ts is None:
-                rep.rows_rejected += 1
+                rep.rows_rejected_date += 1
                 continue
             ticker = _nullify(d["Stock_symbol"][i])
             if ticker is None:
@@ -134,7 +153,12 @@ def _stage_file(
     ).fetchone()[0]
     cur.close()
     rep.rows_read += n_rej
-    rep.rows_rejected += n_rej
+    rep.rows_rejected_csv += n_rej
+    if has_index:
+        allv = np.concatenate(idx_chunks) if idx_chunks else np.array([], dtype=np.float64)
+        if allv.size:
+            rep.nasdaq_index_max_plus_one = int(allv.max()) + 1
+            rep.nasdaq_index_n_distinct = int(np.unique(allv).size)
 
 
 def ingest_news(
@@ -142,6 +166,8 @@ def ingest_news(
     out_dir: Path,
     tmp_dir: Path | None = None,
     memory_limit: str = MEMORY_LIMIT,
+    parallel: bool = False,
+    buffer_size: int | None = None,
 ) -> IngestReport:
     """Ingest FNSPID news CSVs into Parquet partitioned by `year` under `out_dir`.
 
@@ -162,8 +188,12 @@ def ingest_news(
         con.execute(f"PRAGMA temp_directory='{(tmp_dir / 'spill').as_posix()}'")
         with pq.ParquetWriter(stage, _STAGE_SCHEMA) as writer:
             for idx, path in enumerate(csv_paths):
-                _stage_file(con, Path(path), idx, writer, rep)
-        staged = con.execute("SELECT count(*) FROM read_parquet(?)", [str(stage)]).fetchone()[0]
+                _stage_file(con, Path(path), idx, writer, rep, parallel, buffer_size)
+        rep.rows_duplicate = con.execute(
+            "SELECT count(*) - count(DISTINCT (ticker_raw, headline_hash, ts_source)) "
+            "FROM read_parquet(?)",
+            [str(stage)],
+        ).fetchone()[0]
         con.execute(
             """
             COPY (
@@ -184,7 +214,16 @@ def ingest_news(
         for path in csv_paths:
             rep.by_file.setdefault(Path(path).name, 0)
         rep.rows_written = sum(rep.by_file.values())
-        rep.rows_duplicate = staged - rep.rows_written
+        rep.rows_rejected = rep.rows_rejected_csv + rep.rows_rejected_date
+        expected = (
+            rep.rows_read
+            - rep.rows_rejected
+            - rep.rows_null_ticker
+            - rep.rows_empty_title
+            - rep.rows_duplicate
+        )
+        if rep.rows_written != expected:
+            raise RuntimeError(f"row accounting mismatch: written={rep.rows_written} != {expected}")
     finally:
         con.close()
         shutil.rmtree(tmp_dir, ignore_errors=True)

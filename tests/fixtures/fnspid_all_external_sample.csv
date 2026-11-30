@@ -26,5 +26,6 @@ Date,Article_title,Stock_symbol,Url,Publisher,Author,Article,Lsa_summary,Luhn_su
 2021-02-02 10:00:00 UTC,  ,TSLA,https://x.test/902,Benzinga,,,,,,
 not-a-date,Bad date headline,TSLA,https://x.test/187,Benzinga,,,,,,
 2021-03-01 09:00:00 UTC,Fed ‘hikes’   rates,JPM,https://x.test/341,,,,,,,
+2021-03-03,Date only headline,TSLA,https://x.test/1,Benzinga,,,,,,
 2021-03-02 09:00:00 UTC,Malformed row,TSLA,u,p,a,art,l,l,t,l,EXTRA1,EXTRA2
 2022-01-03 09:00:00 UTC,New year headline,NVDA,https://x.test/683,Benzinga,,"has, comma",,,,
