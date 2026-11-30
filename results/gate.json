@@ -1,0 +1,12 @@
+{
+  "passed": true,
+  "n_eligible": 394,
+  "holdout_months_covered": 24,
+  "reasons": [],
+  "thresholds": {
+    "min_names": 100,
+    "min_frac": 0.3,
+    "min_holdout_months": 18
+  },
+  "config_hash": "2ab2c53bc63b"
+}

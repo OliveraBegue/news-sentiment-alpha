@@ -272,3 +272,71 @@ def data_ingest_factors() -> None:
         f"dropped_factors_only={df.attrs['dropped_factors_only']} "
         f"dropped_mom_only={df.attrs['dropped_mom_only']} wrote {out}"
     )
+
+
+@data_app.command("build-panel")
+def data_build_panel() -> None:
+    """Build the daily news panel, member coverage and the go/no-go gate (news counts only)."""
+    import pandas as pd
+
+    from nsa.config import config_hash, load_settings
+    from nsa.data.coverage import (
+        build_news_daily,
+        coverage_by_year,
+        coverage_table,
+        evaluate_gate,
+        holdout_coverage,
+        panel_sessions,
+    )
+    from nsa.data.download import SP500_FILENAME
+    from nsa.data.universe import TickerMap, load_constituents
+
+    settings = load_settings()
+    sp500 = settings.paths.raw / "sp500" / SP500_FILENAME
+    news_dir = settings.paths.processed / "news"
+    if not sp500.is_file():
+        raise typer.BadParameter(f"missing constituents file: {sp500}")
+    if not any(news_dir.glob("**/*.parquet")):
+        raise typer.BadParameter(f"no ingested news in {news_dir}; run ingest-news first")
+    tmap = TickerMap.from_yaml(settings.paths.root / "configs" / "ticker_map.yaml")
+    constituents = load_constituents(sp500)
+    dates = settings.dates
+    sessions = panel_sessions(dates.dev_start, dates.data_end)
+    # No prices or returns are read anywhere in this command: coverage is news counts only.
+    news_daily = build_news_daily(
+        (news_dir / "**" / "*.parquet").as_posix(),
+        sessions,
+        settings,
+        constituents=constituents,
+        ticker_map=tmap,
+    )
+    report = {**news_daily.attrs["report"], "config_hash": config_hash(settings)}
+    nd_path = settings.paths.processed / "news_daily.parquet"
+    news_daily.attrs = {}
+    news_daily.to_parquet(nd_path, index=False)
+
+    study = sessions[sessions >= pd.Timestamp(dates.dev_start)]
+    cov = coverage_table(news_daily, constituents, study, dates.holdout_start, ticker_map=tmap)
+    hold = holdout_coverage(news_daily, constituents, study, dates.holdout_start, ticker_map=tmap)
+    by_year = coverage_by_year(news_daily, constituents, study, ticker_map=tmap)
+    thresholds = {"min_names": 100, "min_frac": 0.30, "min_holdout_months": 18}
+    gate = evaluate_gate(cov, hold, **thresholds)
+
+    res = settings.paths.results
+    res.mkdir(parents=True, exist_ok=True)
+    cov.to_parquet(res / "coverage.parquet", index=False)
+    hold.to_csv(res / "holdout_coverage.csv", index=False)
+    by_year.to_csv(res / "coverage_by_year.csv", index=False, float_format="%.4f")
+    gate_out = {**asdict(gate), "thresholds": thresholds, "config_hash": report["config_hash"]}
+    (res / "gate.json").write_text(json.dumps(gate_out, indent=2), encoding="utf-8")
+    (res / "build_panel_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    typer.echo(json.dumps(report, indent=2))
+    typer.echo(by_year.to_string(index=False))
+    typer.echo(f"wrote {nd_path} rows={len(news_daily)}")
+    typer.echo(
+        f"GATE: {'PASS' if gate.passed else 'FAIL'} n_eligible={gate.n_eligible} "
+        f"holdout_months_covered={gate.holdout_months_covered}/{len(hold)}"
+    )
+    for reason in gate.reasons:
+        typer.echo(f"  - {reason}")

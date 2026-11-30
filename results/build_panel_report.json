@@ -1,0 +1,15 @@
+{
+  "rows_in": 5543345,
+  "rows_dropped_pre2009": 1,
+  "rows_unassigned": 12156,
+  "rows_assigned": 5531188,
+  "rows_not_member_on_session": 4058925,
+  "n_tickers": 8534,
+  "n_sessions": 3522,
+  "date_only_convention": true,
+  "sources": {
+    "all_external": "All_external.csv",
+    "nasdaq": "nasdaq_exteral_data.csv"
+  },
+  "config_hash": "2ab2c53bc63b"
+}

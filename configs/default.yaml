@@ -21,6 +21,10 @@ news:
   source_tz: UTC
   cutoff: "15:30"
   market_tz: America/New_York
+  # true: news stamped on calendar date D feeds the first NYSE session strictly AFTER D (as if
+  # published at the end of D in market_tz), whatever its time of day; source_tz and cutoff
+  # are not used. false: assign by the timestamp in source_tz with the cutoff above.
+  date_only_convention: true
 
 sources:
   fnspid_repo: Zihan1004/FNSPID

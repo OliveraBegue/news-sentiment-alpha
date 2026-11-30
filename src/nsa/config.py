@@ -45,6 +45,10 @@ class NewsCfg(_StrictModel):
     source_tz: str = "UTC"
     cutoff: time = time(15, 30)
     market_tz: str = "America/New_York"
+    # True: every headline stamped on calendar date D is treated as published at the end of D
+    # in market_tz (it feeds the first session strictly after D); source_tz and cutoff are
+    # then not used for session assignment.
+    date_only_convention: bool = True
 
     @field_validator("source_tz", "market_tz")
     @classmethod
