@@ -147,3 +147,55 @@ def test_cli_only_rejects_unknown(tmp_path):
 def test_sp500_real_download_header(tmp_path):
     path = dl.download_sp500(tmp_path, "a2430f2af0c79ddf0748e91de11bdeb1616ab5a7")
     assert path.read_text(encoding="utf-8").splitlines()[0].strip() == "date,tickers"
+
+
+def _manifest(tmp_path):
+    path = tmp_path / "MANIFEST.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def test_raise_for_status_failure_leaves_no_file_or_entry(tmp_path, monkeypatch):
+    class Bad(_Resp):
+        def raise_for_status(self) -> None:
+            raise dl.requests.HTTPError("404")
+
+    monkeypatch.setattr(dl.requests, "get", lambda url, **kw: Bad(b"x"))
+    with pytest.raises(dl.requests.HTTPError):
+        dl.download_sp500(tmp_path, "abc")
+    assert _manifest(tmp_path) == []
+    assert not list(tmp_path.rglob("*.csv"))
+
+
+def test_midstream_error_then_retry_over_stale_part(tmp_path, monkeypatch):
+    class Broken(_Resp):
+        def iter_content(self, chunk_size: int):
+            yield b"date,tick"
+            raise dl.requests.ConnectionError("dropped")
+
+    monkeypatch.setattr(dl.requests, "get", lambda url, **kw: Broken(b""))
+    with pytest.raises(dl.requests.ConnectionError):
+        dl.download_sp500(tmp_path, "abc")
+    assert _manifest(tmp_path) == []
+    assert not list(tmp_path.rglob("*.csv"))
+    assert list(tmp_path.rglob("*.part"))  # stale partial file remains
+
+    monkeypatch.setattr(dl.requests, "get", lambda url, **kw: _Resp(b"date,tickers\n"))
+    path = dl.download_sp500(tmp_path, "abc")
+    assert path.read_bytes() == b"date,tickers\n"
+    assert not list(tmp_path.rglob("*.part"))
+    assert len(_manifest(tmp_path)) == 1
+
+
+def test_hf_failure_records_nothing_and_retry_succeeds(tmp_path, monkeypatch):
+    def boom(**kwargs):
+        raise OSError("network down")
+
+    monkeypatch.setattr(dl, "hf_hub_download", boom)
+    with pytest.raises(OSError):
+        dl.download_fnspid(tmp_path, REV, ["Stock_news/All_external.csv"])
+    assert _manifest(tmp_path) == []
+    assert not (tmp_path / "fnspid" / "Stock_news" / "All_external.csv").exists()
+
+    monkeypatch.setattr(dl, "hf_hub_download", _fake_hf([]))
+    dl.download_fnspid(tmp_path, REV, ["Stock_news/All_external.csv"])
+    assert len(_manifest(tmp_path)) == 1
