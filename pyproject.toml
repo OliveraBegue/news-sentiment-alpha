@@ -5,7 +5,7 @@ description = "News sentiment and future stock returns: a look-ahead-free resear
 license = "MIT"
 readme = "README.md"
 authors = [
-    { name = "OliveraBegue", email = "volivera995@gmail.com" }
+    { name = "Víctor Olivera Begué" }
 ]
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -40,6 +40,7 @@ dev = [
 
 [tool.ruff]
 line-length = 100
+extend-exclude = ["docs"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "B", "UP"]
