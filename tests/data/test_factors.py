@@ -77,3 +77,34 @@ def test_missing_header_raises(tmp_path):
     f = _zip(tmp_path / "f.zip", "f.csv", "no header here\n20200102, 1, 2, 3, 4\n")
     with pytest.raises(ValueError, match="header"):
         load_ff_daily(f, MOM)
+
+
+def test_malformed_row_raises(tmp_path):
+    f = _zip(
+        tmp_path / "f.zip",
+        "f.csv",
+        ",Mkt-RF,SMB,HML,RF\n20200102, 1.0, 0, 0, 0\n20200103, 1.0, 0, 0\n",
+    )
+    with pytest.raises(ValueError, match="expected 4"):
+        load_ff_daily(f, MOM)
+
+
+def test_empty_data_raises(tmp_path):
+    f = _zip(tmp_path / "f.zip", "f.csv", ",Mkt-RF,SMB,HML,RF\n\n20200102, 1, 0, 0, 0\n")
+    with pytest.raises(ValueError, match="no data rows"):
+        load_ff_daily(f, MOM)
+
+
+def test_empty_join_raises(tmp_path):
+    f = _zip(tmp_path / "f.zip", "f.csv", ",Mkt-RF,SMB,HML,RF\n20190102, 1, 0, 0, 0\n")
+    with pytest.raises(ValueError, match="no common dates"):
+        load_ff_daily(f, MOM)
+
+
+def test_header_column_count_mismatch_raises(tmp_path):
+    f = _zip(tmp_path / "f.zip", "f.csv", ",Mkt-RF,SMB,HML\n20200102, 1, 0, 0\n")
+    with pytest.raises(ValueError, match="header has 3"):
+        load_ff_daily(f, MOM)
+    m = _zip(tmp_path / "m.zip", "m.csv", ",Mom,Extra\n20200102, 1, 2\n")
+    with pytest.raises(ValueError, match="header has 2"):
+        load_ff_daily(FACTORS, m)

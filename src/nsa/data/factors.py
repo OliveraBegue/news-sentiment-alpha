@@ -30,14 +30,25 @@ def _parse_ff_zip(zip_path: Path, columns: list[str]) -> pd.DataFrame:
     start = next((i for i, ln in enumerate(lines) if ln.startswith(",")), None)
     if start is None:
         raise ValueError(f"no header line (starting with a comma) found in {zip_path}")
+    n_header = len(lines[start].split(",")) - 1
+    if n_header != len(columns):
+        raise ValueError(
+            f"{zip_path}: header has {n_header} value columns, expected {len(columns)}"
+        )
     rows = []
     for line in lines[start + 1 :]:
         if not line.strip():
             break
         fields = [f.strip() for f in line.split(",")]
-        if not _DATE_RE.fullmatch(fields[0]) or len(fields) != len(columns) + 1:
+        if not _DATE_RE.fullmatch(fields[0]):
             continue
+        if len(fields) != len(columns) + 1:
+            raise ValueError(
+                f"{zip_path}: row {line!r} has {len(fields) - 1} values, expected {len(columns)}"
+            )
         rows.append(fields)
+    if not rows:
+        raise ValueError(f"{zip_path}: no data rows found after the header")
     df = pd.DataFrame(rows, columns=["date", *columns])
     df["date"] = pd.to_datetime(df["date"], format="%Y%m%d")
     values = df[columns].astype(float)
@@ -58,6 +69,8 @@ def load_ff_daily(factors_zip: Path, mom_zip: Path) -> pd.DataFrame:
     fac = _parse_ff_zip(factors_zip, ["mkt_rf", "smb", "hml", "rf"])
     mom = _parse_ff_zip(mom_zip, ["mom"])
     out = fac.join(mom, how="inner")[FACTOR_COLUMNS]
+    if out.empty:
+        raise ValueError("inner join of factors and momentum is empty (no common dates)")
     dropped_fac = len(fac) - len(out)
     dropped_mom = len(mom) - len(out)
     logger.info(
