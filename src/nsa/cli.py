@@ -143,3 +143,61 @@ def data_crosscheck_prices(
     typer.echo(f"mean_return_corr={mean_corr:.6f}")
     primary = "FNSPID" if mean_corr > 0.999 else "yfinance"
     typer.echo(f"primary price source by rule (mean corr > 0.999): {primary}")
+
+
+@data_app.command("tz-audit")
+def data_tz_audit(
+    candidates: Annotated[
+        list[str] | None, typer.Option("--tz", help="Candidate source timezones (repeatable).")
+    ] = None,
+) -> None:
+    """Audit the timezone and time precision of news timestamps; write results/tz_audit/*.csv."""
+    import duckdb
+    import pandas as pd
+
+    from nsa.config import load_settings
+    from nsa.data.tz_audit import hour_histogram, reaction_test, time_precision_table
+    from nsa.validation.holdout import guard_from_settings
+
+    settings = load_settings()
+    glob = (settings.paths.processed / "news" / "**" / "*.parquet").as_posix()
+    prices_dir = settings.paths.processed / "prices"
+    files = sorted(prices_dir.glob("*.parquet"))
+    if not files:
+        raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
+    tzs = candidates or ["UTC", "America/New_York"]
+    guard = guard_from_settings(settings)
+    holdout = settings.dates.holdout_start.isoformat()
+    src = f"read_parquet('{glob}', hive_partitioning=true)"
+    con = duckdb.connect()
+    # Pre-holdout rows only: the audit must not look at holdout-period data.
+    light = con.sql(
+        f"SELECT ts_source, source_file FROM {src} WHERE ts_source < TIMESTAMP '{holdout}'"
+    ).df()
+    precision = time_precision_table(light)
+    del light
+    timed = con.sql(
+        f"SELECT ts_source, ticker_raw, title, publisher, source_file FROM {src} "
+        f"WHERE ts_source < TIMESTAMP '{holdout}' AND ts_source != date_trunc('day', ts_source)"
+    ).df()
+    prices = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
+    prices = guard.truncate(prices)
+    out = settings.paths.results / "tz_audit"
+    out.mkdir(parents=True, exist_ok=True)
+    precision.to_csv(out / "time_precision.csv", index=False)
+    hour_histogram(timed, by="source_file").to_csv(out / "hour_histogram.csv")
+    top = timed["publisher"].value_counts().head(30).index
+    hour_histogram(timed[timed["publisher"].isin(top)]).to_csv(
+        out / "hour_histogram_by_publisher.csv"
+    )
+    result = reaction_test(
+        timed,
+        prices,
+        tzs,
+        cutoff=settings.news.cutoff,
+        market_tz=settings.news.market_tz,
+    )
+    result.to_csv(out / "reaction_test.csv", index=False)
+    typer.echo(precision.to_string(index=False))
+    typer.echo(f"rows with a time component (pre-holdout): {len(timed)}")
+    typer.echo(result.to_string(index=False))

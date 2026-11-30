@@ -13,6 +13,11 @@ dates:
   data_end: 2023-12-31
 
 news:
+  # Task 7 audit (results/tz_audit/): ~99% of timestamps are date-only (00:00:00), so only 56k
+  # pre-holdout rows carry a time. The reaction test is identical for UTC and America/New_York
+  # (732 headlines, hit_rate_same 0.813 both; previous session 0.531): every timed headline falls
+  # before the 15:30 ET cutoff under both readings, so the audit cannot discriminate. Kept UTC
+  # (the documented field value); date-only rows map to the same session under either zone.
   source_tz: UTC
   cutoff: "15:30"
   market_tz: America/New_York
