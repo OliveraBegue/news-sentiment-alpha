@@ -229,8 +229,8 @@ def data_unmatched_tickers() -> None:
     counts = (
         duckdb.connect()
         .sql(
-            f"SELECT ticker_raw, count(*) AS n FROM read_parquet('{news_glob}', "
-            "hive_partitioning=true) GROUP BY 1"
+            "SELECT ticker_raw, CAST(ts_source AS DATE) AS date, count(*) AS n "
+            f"FROM read_parquet('{news_glob}', hive_partitioning=true) GROUP BY 1, 2"
         )
         .df()
     )
@@ -239,7 +239,7 @@ def data_unmatched_tickers() -> None:
     result = unmatched_tickers(
         load_constituents(sp500),
         stems,
-        dict(zip(counts["ticker_raw"], counts["n"], strict=True)),
+        counts,
         ticker_map=TickerMap.from_yaml(DEFAULT_TICKER_MAP),
         start=pd.Timestamp("2009-01-01").date(),
         end=settings.dates.data_end,

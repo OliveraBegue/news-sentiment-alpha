@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import csv
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
@@ -27,6 +27,7 @@ UNMATCHED_COLUMNS = [
     "n_news",
     "first_member_date",
     "last_member_date",
+    "note",
 ]
 
 
@@ -74,6 +75,11 @@ def members_on(constituents: pd.DataFrame, d: date) -> set[str]:
     return set(constituents.loc[snapshots == snap, "ticker_raw"])
 
 
+def members_on_canonical(constituents: pd.DataFrame, d: date, ticker_map: TickerMap) -> set[str]:
+    """Members on ``d`` as canonical ids (source-data duplicates such as KORS+CPRI collapse)."""
+    return {ticker_map.canonical(t, d) for t in members_on(constituents, d)}
+
+
 @dataclass(frozen=True)
 class TickerMap:
     """Rename chains plus share-class separator normalisation.
@@ -88,11 +94,12 @@ class TickerMap:
     since: dict[str, date]
     class_separator: str
     class_variants: tuple[str, ...]
+    notes: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_yaml(cls, path: Path) -> TickerMap:
         raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-        unknown = set(raw) - {"renames", "share_class_separator"}
+        unknown = set(raw) - {"renames", "share_class_separator", "notes"}
         if unknown:
             raise ValueError(f"{path}: unknown keys {sorted(unknown)}")
         rule = raw.get("share_class_separator") or {}
@@ -112,7 +119,8 @@ class TickerMap:
                 raise ValueError(f"{path}: 'since' for {old} must be a YYYY-MM-DD date")
             renames[old] = new
             since[old] = entry["since"]
-        tmap = cls(renames, since, sep, variants)
+        notes = {str(k): str(v) for k, v in (raw.get("notes") or {}).items()}
+        tmap = cls(renames, since, sep, variants, notes)
         for old in renames:  # detect cycles eagerly
             tmap._resolve(old)
         return tmap
@@ -134,8 +142,9 @@ class TickerMap:
         return f"{m.group(1)}{self.class_separator}{m.group(2)}" if m else ticker
 
     def canonical(self, ticker_raw: str, on: date) -> str:
-        """Canonical id of ``ticker_raw``. ``on`` is reserved for future date-dependent rules."""
-        return self._resolve(self._normalise_class(ticker_raw))
+        """Canonical id of ``ticker_raw`` (case-insensitive; ``on`` is reserved for future
+        date-dependent rules)."""
+        return self._resolve(self._normalise_class(ticker_raw.strip().upper()))
 
     def canonical_series(self, tickers: pd.Series) -> pd.Series:
         """Vectorised canonical(): maps each distinct ticker once (the rules are date-free)."""
@@ -187,7 +196,7 @@ def _membership_intervals(
 def unmatched_tickers(
     constituents: pd.DataFrame,
     price_tickers: set[str],
-    news_counts: dict[str, int],
+    news_counts: pd.DataFrame,
     *,
     ticker_map: TickerMap,
     start: date,
@@ -195,24 +204,31 @@ def unmatched_tickers(
 ) -> pd.DataFrame:
     """Constituents (members at any date in [start, end]) with no price file or no news.
 
-    Matching is done on canonical ids, so renames already in the map count as matched. News
-    counts are row counts per ``ticker_raw`` (coverage only, no returns).
+    Matching is done on canonical ids, so renames already in the map count as matched.
+    ``news_counts`` has columns ``ticker_raw, date, n`` (rows per ticker and day; coverage only).
+    Only news dated inside the constituent's own membership window counts as coverage.
     """
 
     def canon(t: str) -> str:
         return ticker_map.canonical(t, end)
 
     price_canon = {canon(t) for t in price_tickers}
-    news_canon: dict[str, int] = {}
-    for t, n in news_counts.items():
-        news_canon[canon(t)] = news_canon.get(canon(t), 0) + int(n)
+    news = news_counts.assign(canon=ticker_map.canonical_series(news_counts["ticker_raw"]))
+    news["date"] = pd.to_datetime(news["date"])
+    by_canon = {c: g for c, g in news.groupby("canon")}
     rows = []
     for t, (first, last) in _membership_intervals(constituents, start, end).items():
         c = canon(t)
-        in_prices, n_news = c in price_canon, news_canon.get(c, 0)
+        in_prices = c in price_canon
+        g = by_canon.get(c)
+        n_news = 0
+        if g is not None:
+            in_win = (g["date"] >= pd.Timestamp(first)) & (g["date"] <= pd.Timestamp(last))
+            n_news = int(g.loc[in_win, "n"].sum())
         if in_prices and n_news > 0:
             continue
-        rows.append((t, True, in_prices, n_news > 0, n_news, first, last))
+        note = ticker_map.notes.get(t, ticker_map.notes.get(c, ""))
+        rows.append((t, True, in_prices, n_news > 0, n_news, first, last, note))
     out = pd.DataFrame(rows, columns=UNMATCHED_COLUMNS)
     spans = zip(out["first_member_date"], out["last_member_date"], strict=True)
     out["_len"] = [(b - a).days for a, b in spans]

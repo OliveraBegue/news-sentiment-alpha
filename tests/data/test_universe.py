@@ -11,6 +11,7 @@ from nsa.data.universe import (
     apply_canonical,
     load_constituents,
     members_on,
+    members_on_canonical,
     unmatched_tickers,
 )
 
@@ -33,7 +34,9 @@ def tmap(tmp_path: Path) -> TickerMap:
         "renames:\n"
         "  - {from: FB, to: META, since: 2022-06-09}\n"
         "  - {from: A, to: B, since: 2010-01-01}\n"
-        "  - {from: B, to: C, since: 2015-01-01}\n",
+        "  - {from: B, to: C, since: 2015-01-01}\n"
+        "notes:\n"
+        "  BRK.B: no price file\n",
         encoding="utf-8",
     )
     return TickerMap.from_yaml(path)
@@ -137,7 +140,15 @@ def test_unmatched_tickers_columns_and_window(constituents, tmap):
     out = unmatched_tickers(
         constituents,
         price_tickers={"AAPL", "META", "NEWCO"},
-        news_counts={"AAPL": 10, "FB": 7, "BRK.B": 3},
+        news_counts=pd.DataFrame(
+            {
+                "ticker_raw": ["AAPL", "FB", "BRK.B", "BRK.B", "OLDCO"],
+                "date": pd.to_datetime(
+                    ["2021-01-04", "2020-03-02", "2021-01-04", "2019-01-02", "2021-01-04"]
+                ),
+                "n": [10, 7, 3, 5, 2],
+            }
+        ),
         ticker_map=tmap,
         start=date(2020, 1, 1),
         end=date(2022, 12, 31),
@@ -150,12 +161,15 @@ def test_unmatched_tickers_columns_and_window(constituents, tmap):
         "n_news",
         "first_member_date",
         "last_member_date",
+        "note",
     ]
     by = out.set_index("ticker")
     # FB is canonicalised to META, which is in prices and (via FB) in news: matched, absent.
     assert "FB" not in by.index and "AAPL" not in by.index
-    assert by.loc["BRK.B", "in_prices"] is False or not by.loc["BRK.B", "in_prices"]
+    assert not by.loc["BRK.B", "in_prices"]
+    assert by.loc["BRK.B", "note"] == "no price file"
     assert by.loc["BRK.B", "in_news"] and by.loc["BRK.B", "n_news"] == 3
+    # News outside the membership window (OLDCO 2021, BRK.B 2019) is not coverage.
     assert not by.loc["OLDCO", "in_news"] and by.loc["OLDCO", "n_news"] == 0
     assert by.loc["OLDCO", "first_member_date"] == date(2020, 1, 2)
     assert by.loc["OLDCO", "last_member_date"] == date(2020, 5, 31)
@@ -182,7 +196,12 @@ def test_unmatched_tickers_cli(tmp_path, monkeypatch):
     (paths.processed / "prices" / "AAPL.parquet").write_bytes(b"")  # only the stem is used
     news = paths.processed / "news" / "year=2020"
     news.mkdir(parents=True)
-    pd.DataFrame({"ticker_raw": ["AAPL", "AAPL", "OLDCO"]}).to_parquet(news / "a.parquet")
+    pd.DataFrame(
+        {
+            "ticker_raw": ["AAPL", "AAPL", "OLDCO"],
+            "ts_source": pd.to_datetime(["2020-02-03", "2020-02-03", "2020-02-03"]),
+        }
+    ).to_parquet(news / "a.parquet")
 
     result = CliRunner().invoke(app, ["data", "unmatched-tickers"])
     assert result.exit_code == 0, result.output
@@ -191,3 +210,28 @@ def test_unmatched_tickers_cli(tmp_path, monkeypatch):
     row = out.set_index("ticker").loc["OLDCO"]
     assert row["n_news"] == 1 and not row["in_prices"]
     assert "AAPL" not in set(out["ticker"])
+
+
+def test_canonical_is_case_insensitive(tmap):
+    on = date(2020, 1, 1)
+    assert tmap.canonical("nvda", on) == "NVDA"
+    assert tmap.canonical(" fb ", on) == "META"
+    assert tmap.canonical("brk-b", on) == "BRK.B"
+    assert tmap.canonical(tmap.canonical("brk-b", on), on) == "BRK.B"
+
+
+def test_members_on_canonical_collapses_duplicates(tmp_path, tmap):
+    path = tmp_path / "dup.csv"
+    path.write_text('date,tickers\n2016-01-04,"KORS,CPRI,AAPL"\n', encoding="utf-8")
+    cons = load_constituents(path)
+    tm = TickerMap(
+        renames={"KORS": "CPRI"}, since={}, class_separator=".", class_variants=("-", "/", "_")
+    )
+    assert members_on(cons, date(2016, 1, 4)) == {"KORS", "CPRI", "AAPL"}
+    assert members_on_canonical(cons, date(2016, 1, 4), tm) == {"CPRI", "AAPL"}
+    assert members_on_canonical(load_constituents(FIXTURE), date(2020, 3, 1), tmap) == {
+        "AAPL",
+        "META",
+        "BRK.B",
+        "OLDCO",
+    }
