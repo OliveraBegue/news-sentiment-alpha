@@ -6,14 +6,21 @@ import hashlib
 import json
 from datetime import date, time
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
-from pydantic import BaseModel, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 DEFAULT_CONFIG = Path(__file__).resolve().parents[2] / "configs" / "default.yaml"
 
 
-class Paths(BaseModel):
+class _StrictModel(BaseModel):
+    """Base for config models: unknown keys (typos) are errors, not silently ignored."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class Paths(_StrictModel):
     root: Path
     raw: Path
     interim: Path
@@ -22,7 +29,7 @@ class Paths(BaseModel):
     reports: Path
 
 
-class Dates(BaseModel):
+class Dates(_StrictModel):
     dev_start: date
     holdout_start: date = date(2022, 1, 1)
     data_end: date
@@ -34,20 +41,29 @@ class Dates(BaseModel):
         return self
 
 
-class NewsCfg(BaseModel):
+class NewsCfg(_StrictModel):
     source_tz: str = "UTC"
     cutoff: time = time(15, 30)
     market_tz: str = "America/New_York"
 
+    @field_validator("source_tz", "market_tz")
+    @classmethod
+    def _valid_timezone(cls, value: str) -> str:
+        try:
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError, OSError) as exc:
+            raise ValueError(f"unknown IANA time zone: {value!r}") from exc
+        return value
 
-class Sources(BaseModel):
+
+class Sources(_StrictModel):
     fnspid_repo: str
     fnspid_revision: str
     sp500_repo: str
     sp500_commit: str
 
 
-class Settings(BaseModel):
+class Settings(_StrictModel):
     paths: Paths
     dates: Dates
     news: NewsCfg

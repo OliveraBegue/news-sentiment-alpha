@@ -5,7 +5,7 @@ import pytest
 import yaml
 from pydantic import ValidationError
 
-from nsa.config import Settings, config_hash, load_settings
+from nsa.config import NewsCfg, Settings, config_hash, load_settings
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -76,3 +76,42 @@ def test_settings_is_a_pydantic_model():
 
 def test_config_hash_ignores_machine_specific_paths(tmp_path):
     assert config_hash(load_settings()) == config_hash(load_settings(_write_config(tmp_path)))
+
+
+def test_typo_key_in_dates_is_rejected(tmp_path):
+    path = _write_config(tmp_path)
+    cfg = yaml.safe_load(path.read_text())
+    cfg["dates"]["holdout_strat"] = "2022-01-01"
+    path.write_text(yaml.safe_dump(cfg))
+    with pytest.raises(ValidationError):
+        load_settings(path)
+
+
+@pytest.mark.parametrize("section", ["paths", "news", "sources"])
+def test_unknown_key_rejected_in_every_section(tmp_path, section):
+    path = _write_config(tmp_path)
+    cfg = yaml.safe_load(path.read_text())
+    cfg[section]["bogus"] = "x"
+    path.write_text(yaml.safe_dump(cfg))
+    with pytest.raises(ValidationError):
+        load_settings(path)
+
+
+def test_unknown_top_level_key_rejected(tmp_path):
+    path = _write_config(tmp_path)
+    cfg = yaml.safe_load(path.read_text())
+    cfg["bogus"] = {}
+    path.write_text(yaml.safe_dump(cfg))
+    with pytest.raises(ValidationError):
+        load_settings(path)
+
+
+@pytest.mark.parametrize("field", ["source_tz", "market_tz"])
+def test_invalid_timezone_rejected(field):
+    with pytest.raises(ValidationError):
+        NewsCfg(**{field: "Not/AZone"})
+
+
+def test_valid_timezones_accepted():
+    cfg = NewsCfg(source_tz="Europe/Madrid", market_tz="America/New_York")
+    assert cfg.source_tz == "Europe/Madrid"
