@@ -121,3 +121,27 @@ def test_guard_from_settings():
     g = guard_from_settings(s)
     assert g.holdout_start == s.dates.holdout_start
     assert g.log_path == s.paths.results / "holdout_log.json"
+
+
+def _nat_frame(tz):
+    col = pd.to_datetime(["2020-01-02", None, "2021-05-05"])
+    if tz:
+        col = col.tz_localize(tz)
+    return pd.DataFrame({"date": col})
+
+
+@pytest.mark.parametrize("tz", [None, "America/New_York"])
+@pytest.mark.parametrize("method", ["check", "truncate"])
+@pytest.mark.parametrize("unlocked", [False, True])
+def test_null_dates_are_rejected(guard, tz, method, unlocked):
+    if unlocked:
+        guard.unlock("test", "h")
+    with pytest.raises(ValueError, match=r"'date'.*1 null") as exc:
+        getattr(guard, method)(_nat_frame(tz))
+    assert not isinstance(exc.value, HoldoutLockedError)
+
+
+def test_null_python_date_is_rejected(guard):
+    df = pd.DataFrame({"date": [date(2020, 1, 1), None]})
+    with pytest.raises(ValueError, match="1 null"):
+        guard.check(df)

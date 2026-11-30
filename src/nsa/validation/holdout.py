@@ -33,7 +33,7 @@ class HoldoutGuard:
         if is_datetime64_any_dtype(col.dtype):
             return col.dt.normalize().dt.tz_localize(None)
         if col.dtype == object and all(
-            isinstance(v, date) and not isinstance(v, datetime) for v in col
+            pd.isna(v) or (isinstance(v, date) and not isinstance(v, datetime)) for v in col
         ):
             return pd.to_datetime(col).astype("datetime64[ns]")
         raise TypeError(
@@ -42,10 +42,19 @@ class HoldoutGuard:
 
     def _holdout_mask(self, df: pd.DataFrame, date_col: str) -> tuple[pd.Series, pd.Series]:
         days = self._dates(df, date_col)
+        n_null = int(days.isna().sum())
+        if n_null:
+            raise ValueError(
+                f"column {date_col!r} has {n_null} null date(s); the holdout guard cannot "
+                "classify them, so they are rejected whether or not the guard is unlocked"
+            )
         return days >= pd.Timestamp(self.holdout_start), days
 
     def check(self, df: pd.DataFrame, date_col: str = "date") -> pd.DataFrame:
-        """Return ``df`` unchanged, or raise if it has holdout rows and the guard is locked."""
+        """Return ``df`` unchanged, or raise if it has holdout rows and the guard is locked.
+
+        Raises ``ValueError`` if ``date_col`` has null dates, locked or not.
+        """
         mask, days = self._holdout_mask(df, date_col)
         if self._unlocked or not mask.any():
             return df
@@ -57,7 +66,10 @@ class HoldoutGuard:
         )
 
     def truncate(self, df: pd.DataFrame, date_col: str = "date") -> pd.DataFrame:
-        """Return only the rows before the holdout, without error."""
+        """Return only the rows before the holdout, without a holdout error.
+
+        Raises ``ValueError`` if ``date_col`` has null dates, locked or not.
+        """
         mask, _ = self._holdout_mask(df, date_col)
         return df[~mask]
 
