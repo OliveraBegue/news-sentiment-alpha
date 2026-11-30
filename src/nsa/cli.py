@@ -199,3 +199,52 @@ def data_tz_audit(
     typer.echo(precision.to_string(index=False))
     typer.echo(f"rows with a time component (pre-holdout): {len(timed)}")
     typer.echo(result.to_string(index=False))
+
+
+@data_app.command("unmatched-tickers")
+def data_unmatched_tickers() -> None:
+    """List S&P 500 members (2009-2023) missing from prices or news; write results/*.csv."""
+    import duckdb
+    import pandas as pd
+
+    from nsa.config import load_settings
+    from nsa.data.download import SP500_FILENAME
+    from nsa.data.universe import (
+        DEFAULT_TICKER_MAP,
+        TickerMap,
+        load_constituents,
+        unmatched_tickers,
+    )
+
+    settings = load_settings()
+    sp500 = settings.paths.raw / "sp500" / SP500_FILENAME
+    prices_dir = settings.paths.processed / "prices"
+    news_glob = (settings.paths.processed / "news" / "**" / "*.parquet").as_posix()
+    if not sp500.is_file():
+        raise typer.BadParameter(f"missing constituents file: {sp500}")
+    stems = {p.stem for p in prices_dir.glob("*.parquet")}
+    if not stems:
+        raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
+    # Coverage counts only (rows per ticker); no returns are read.
+    counts = (
+        duckdb.connect()
+        .sql(
+            f"SELECT ticker_raw, count(*) AS n FROM read_parquet('{news_glob}', "
+            "hive_partitioning=true) GROUP BY 1"
+        )
+        .df()
+    )
+    if counts.empty:
+        raise typer.BadParameter("no ingested news; run ingest-news first")
+    result = unmatched_tickers(
+        load_constituents(sp500),
+        stems,
+        dict(zip(counts["ticker_raw"], counts["n"], strict=True)),
+        ticker_map=TickerMap.from_yaml(DEFAULT_TICKER_MAP),
+        start=pd.Timestamp("2009-01-01").date(),
+        end=settings.dates.data_end,
+    )
+    out = settings.paths.results / "unmatched_tickers.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    result.to_csv(out, index=False)
+    typer.echo(f"unmatched={len(result)} wrote {out}")
