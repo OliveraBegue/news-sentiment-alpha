@@ -9,7 +9,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 from pathlib import Path, PurePosixPath
 
@@ -26,13 +26,20 @@ _COLUMNS = ["date", "ticker_raw", *_PRICE_COLS, "volume"]
 @dataclass
 class PriceIngestReport:
     """Row accounting. Each rejected row is counted under exactly one reason, in this order:
-    NaN/unparseable first, then duplicate date, then non-positive price.
+    unparseable date or duplicate date (detected on parsed dates, before any NaN filter), then
+    NaN values, then non-positive price.
 
     rows_written = rows_read - rejected_nan - rejected_duplicate_date - rejected_nonpositive.
+    members_ignored counts junk/directory/non-CSV ZIP entries; files_skipped counts CSVs that
+    could not be used (listed with a reason in skipped_files); tickers_empty lists tickers with
+    no valid row left.
     """
 
     files_read: int = 0
     files_skipped: int = 0
+    members_ignored: int = 0
+    skipped_files: list[str] = field(default_factory=list)
+    tickers_empty: list[str] = field(default_factory=list)
     rows_read: int = 0
     rows_rejected_nonpositive: int = 0
     rows_rejected_duplicate_date: int = 0
@@ -59,12 +66,14 @@ def _clean_one(raw: pd.DataFrame, ticker: str, report: PriceIngestReport) -> pd.
     df = pd.DataFrame({"date": pd.to_datetime(raw["date"], errors="coerce", format="%Y-%m-%d")})
     for col in [*_PRICE_COLS, "volume"]:
         df[col] = pd.to_numeric(raw[col], errors="coerce").astype(float)
+    # Duplicates are detected on parsed dates before the NaN filter: a duplicated date is
+    # ambiguous, so every one of its rows is dropped even if only one has valid values.
+    dup_mask = df["date"].notna() & df.duplicated("date", keep=False)
+    report.rows_rejected_duplicate_date += int(dup_mask.sum())
+    df = df[~dup_mask]
     nan_mask = df.isna().any(axis=1)
     report.rows_rejected_nan += int(nan_mask.sum())
     df = df[~nan_mask]
-    dup_mask = df.duplicated("date", keep=False)  # ambiguous: drop every row of the date
-    report.rows_rejected_duplicate_date += int(dup_mask.sum())
-    df = df[~dup_mask]
     bad = (df[_PRICE_COLS] <= 0).any(axis=1) | (df["volume"] < 0)
     report.rows_rejected_nonpositive += int(bad.sum())
     df = df[~bad]
@@ -81,22 +90,30 @@ def ingest_fnspid_prices(zip_path: Path, out_dir: Path) -> PriceIngestReport:
     with zipfile.ZipFile(zip_path) as zf:
         for info in zf.infolist():
             if not _is_csv_member(info):
-                report.files_skipped += 1
+                report.members_ignored += 1
                 continue
             ticker = PurePosixPath(info.filename).stem
             with zf.open(info) as fh:
                 try:
                     raw = pd.read_csv(io.TextIOWrapper(fh, encoding="utf-8"), dtype=str)
-                except (pd.errors.ParserError, pd.errors.EmptyDataError, UnicodeDecodeError):
+                except (
+                    pd.errors.ParserError,
+                    pd.errors.EmptyDataError,
+                    UnicodeDecodeError,
+                ) as exc:
                     report.files_skipped += 1
+                    report.skipped_files.append(f"{info.filename}: unreadable ({exc})")
                     continue
             raw = raw.rename(columns=_RENAME)
-            if not {"date", *_PRICE_COLS, "volume"} <= set(raw.columns):
+            missing = {"date", *_PRICE_COLS, "volume"} - set(raw.columns)
+            if missing:
                 report.files_skipped += 1
+                report.skipped_files.append(f"{info.filename}: missing columns {sorted(missing)}")
                 continue
             report.files_read += 1
             df = _clean_one(raw, ticker, report)
             if df.empty:
+                report.tickers_empty.append(ticker)
                 continue
             PriceSchema.validate(df)
             df.to_parquet(out_dir / f"{ticker}.parquet", index=False)

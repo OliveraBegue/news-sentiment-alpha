@@ -113,6 +113,7 @@ def data_crosscheck_prices(
 
     from nsa.config import load_settings
     from nsa.data.prices import compare_sources, fetch_yfinance
+    from nsa.validation.holdout import guard_from_settings
 
     settings = load_settings()
     prices_dir = settings.paths.processed / "prices"
@@ -123,15 +124,22 @@ def data_crosscheck_prices(
     start = settings.dates.dev_start
     end = settings.dates.holdout_start - timedelta(days=1)
     fnspid = pd.concat([pd.read_parquet(prices_dir / f"{t}.parquet") for t in sample])
-    fnspid = fnspid[(fnspid["date"] >= pd.Timestamp(start)) & (fnspid["date"] <= pd.Timestamp(end))]
-    yf_prices = fetch_yfinance(sample, start, end)
+    guard = guard_from_settings(settings)
+    fnspid = guard.truncate(fnspid)
+    fnspid = fnspid[fnspid["date"] >= pd.Timestamp(start)]
+    yf_prices = guard.check(fetch_yfinance(sample, start, end))
     result = compare_sources(fnspid, yf_prices)
     out = settings.paths.results / "price_crosscheck.csv"
     out.parent.mkdir(parents=True, exist_ok=True)
     result.to_csv(out, index=False)
     mean_corr = float(result["return_corr"].mean()) if len(result) else float("nan")
     missing = sorted(set(sample) - set(result["ticker_raw"]))
+    n_nan_corr = int(result["return_corr"].isna().sum())
     typer.echo(f"sampled={len(sample)} compared={len(result)} missing_on_yfinance={missing}")
+    typer.echo(f"tickers_with_nan_corr={n_nan_corr}")
+    if len(result) == 0 or mean_corr != mean_corr:
+        typer.echo("ERROR: no ticker could be compared (empty or NaN correlations).", err=True)
+        raise typer.Exit(code=1)
     typer.echo(f"mean_return_corr={mean_corr:.6f}")
     primary = "FNSPID" if mean_corr > 0.999 else "yfinance"
     typer.echo(f"primary price source by rule (mean corr > 0.999): {primary}")

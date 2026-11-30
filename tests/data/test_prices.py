@@ -60,7 +60,10 @@ def test_ingest_validates_schema(price_zip: Path, tmp_path: Path):
     assert len(aapl) == 5
     assert aapl["adj_close"].iloc[0] == pytest.approx(73.91)
     # junk entries and the directory entry are skipped, not read
-    assert report.files_skipped == 3
+    assert report.members_ignored == 3
+    assert report.files_skipped == 0
+    assert report.skipped_files == []
+    assert report.tickers_empty == ["EMPT"]
     assert report.files_read == 6
     assert report.tickers_written == 5  # EMPT has no rows
 
@@ -174,3 +177,106 @@ def test_cli_ingest_prices(price_zip: Path, tmp_path: Path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert (tmp_path / "proc" / "prices" / "AAPL.parquet").is_file()
     assert (tmp_path / "res" / "ingest_prices_report.json").is_file()
+
+
+def _zip_with(tmp_path: Path, members: dict[str, str]) -> Path:
+    out = tmp_path / "custom.zip"
+    with zipfile.ZipFile(out, "w") as zf:
+        for name, text in members.items():
+            zf.writestr(name, text)
+    return out
+
+
+_H = "date,open,high,low,close,adj close,volume\n"
+
+
+def test_skipped_files_and_empty_tickers_listed(tmp_path: Path):
+    z = _zip_with(
+        tmp_path,
+        {
+            "full_history/WRNG.csv": "date,px\n2020-01-02,1\n",
+            "full_history/ALLB.csv": _H + "2020-01-02,0,1,1,1,1,1\n",
+            "full_history/GOOD.csv": _H + "2020-01-02,1,2,1,1.5,1.5,10\n",
+        },
+    )
+    r = ingest_fnspid_prices(z, tmp_path / "out")
+    assert r.files_skipped == 1
+    assert len(r.skipped_files) == 1
+    assert r.skipped_files[0].startswith("full_history/WRNG.csv: missing columns")
+    assert r.tickers_empty == ["ALLB"]
+    assert r.files_read == 2
+    assert r.tickers_written == 1
+
+
+def test_duplicate_date_with_nan_row_drops_both(tmp_path: Path):
+    rows = "2020-01-03,5,6,4,5,5,10\n2020-01-03,5,6,4,,5,10\n2020-01-02,5,6,4,5,5,10\n"
+    z = _zip_with(tmp_path, {"full_history/DNAN.csv": _H + rows})
+    r = ingest_fnspid_prices(z, tmp_path / "out")
+    assert r.rows_rejected_duplicate_date == 2
+    assert r.rows_rejected_nan == 0
+    df = pd.read_parquet(tmp_path / "out" / "DNAN.parquet")
+    assert list(df["date"].dt.strftime("%Y-%m-%d")) == ["2020-01-02"]
+
+
+def _crosscheck_env(tmp_path: Path, monkeypatch, fetch, compare):
+    from types import SimpleNamespace
+
+    proc = tmp_path / "proc" / "prices"
+    proc.mkdir(parents=True)
+    f = _frame("AAA", [100.0, 101.0, 102.0, 103.0])
+    f["date"] = pd.to_datetime(["2021-12-29", "2021-12-30", "2022-01-03", "2022-01-04"])
+    f.to_parquet(proc / "AAA.parquet", index=False)
+    settings = SimpleNamespace(
+        paths=SimpleNamespace(processed=tmp_path / "proc", results=tmp_path / "res"),
+        dates=SimpleNamespace(dev_start=date(2010, 1, 1), holdout_start=date(2022, 1, 1)),
+    )
+    monkeypatch.setattr("nsa.config.load_settings", lambda: settings)
+    monkeypatch.setattr("nsa.data.prices.fetch_yfinance", fetch)
+    monkeypatch.setattr("nsa.data.prices.compare_sources", compare)
+
+
+def test_crosscheck_guard_raises_on_holdout_rows_from_yfinance(tmp_path: Path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from nsa.cli import app
+
+    seen = {}
+
+    def fetch(tickers, start, end):
+        df = _frame("AAA", [100.0, 101.0, 102.0, 103.0])
+        df["date"] = pd.to_datetime(["2021-12-29", "2021-12-30", "2022-01-03", "2022-01-04"])
+        return df
+
+    def compare(a, b):
+        seen["called"] = True
+        return pd.DataFrame()
+
+    _crosscheck_env(tmp_path, monkeypatch, fetch, compare)
+    result = CliRunner().invoke(app, ["data", "crosscheck-prices"])
+    assert result.exit_code != 0
+    assert "holdout" in str(result.exception).lower()
+    assert "called" not in seen
+
+
+def test_crosscheck_truncates_fnspid_and_fails_on_no_comparison(tmp_path: Path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from nsa.cli import app
+
+    captured = {}
+
+    def fetch(tickers, start, end):
+        df = _frame("AAA", [100.0, 101.0])
+        df["date"] = pd.to_datetime(["2021-12-29", "2021-12-30"])
+        return df
+
+    def compare(a, b):
+        captured["max_a"] = a["date"].max()
+        cols = ["ticker_raw", "n_overlap", "return_corr", "max_abs_ret_diff"]
+        return pd.DataFrame({c: [] for c in [*cols, "n_days_abs_diff_gt_1pct"]})
+
+    _crosscheck_env(tmp_path, monkeypatch, fetch, compare)
+    result = CliRunner().invoke(app, ["data", "crosscheck-prices"])
+    assert captured["max_a"] < pd.Timestamp("2022-01-01")
+    assert result.exit_code == 1
+    assert "no ticker could be compared" in result.output
