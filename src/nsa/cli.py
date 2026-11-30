@@ -83,3 +83,55 @@ def data_ingest_news() -> None:
     if report.rows_read and report.rows_rejected / report.rows_read > 0.005:
         typer.echo("WARNING: rejected rows exceed 0.5% of rows read; investigate.", err=True)
         raise typer.Exit(code=1)
+
+
+@data_app.command("ingest-prices")
+def data_ingest_prices() -> None:
+    """Ingest the FNSPID price ZIP into per-ticker Parquet and save the ingest report."""
+    from nsa.config import load_settings
+    from nsa.data.prices import ingest_fnspid_prices
+
+    settings = load_settings()
+    zip_path = settings.paths.raw / "fnspid" / "Stock_price" / "full_history.zip"
+    if not zip_path.is_file():
+        raise typer.BadParameter(f"missing input file: {zip_path}")
+    report = ingest_fnspid_prices(zip_path, settings.paths.processed / "prices")
+    report.save(settings.paths.results / "ingest_prices_report.json")
+    typer.echo(json.dumps(asdict(report), indent=2))
+
+
+@data_app.command("crosscheck-prices")
+def data_crosscheck_prices(
+    n_tickers: Annotated[int, typer.Option(help="Number of random tickers.")] = 30,
+    seed: Annotated[int, typer.Option(help="Sampling seed.")] = 2026,
+) -> None:
+    """Compare ingested FNSPID prices with yfinance on a random ticker sample (pre-holdout only)."""
+    import random
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from nsa.config import load_settings
+    from nsa.data.prices import compare_sources, fetch_yfinance
+
+    settings = load_settings()
+    prices_dir = settings.paths.processed / "prices"
+    stems = sorted(p.stem for p in prices_dir.glob("*.parquet"))
+    if not stems:
+        raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
+    sample = sorted(random.Random(seed).sample(stems, min(n_tickers, len(stems))))
+    start = settings.dates.dev_start
+    end = settings.dates.holdout_start - timedelta(days=1)
+    fnspid = pd.concat([pd.read_parquet(prices_dir / f"{t}.parquet") for t in sample])
+    fnspid = fnspid[(fnspid["date"] >= pd.Timestamp(start)) & (fnspid["date"] <= pd.Timestamp(end))]
+    yf_prices = fetch_yfinance(sample, start, end)
+    result = compare_sources(fnspid, yf_prices)
+    out = settings.paths.results / "price_crosscheck.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    result.to_csv(out, index=False)
+    mean_corr = float(result["return_corr"].mean()) if len(result) else float("nan")
+    missing = sorted(set(sample) - set(result["ticker_raw"]))
+    typer.echo(f"sampled={len(sample)} compared={len(result)} missing_on_yfinance={missing}")
+    typer.echo(f"mean_return_corr={mean_corr:.6f}")
+    primary = "FNSPID" if mean_corr > 0.999 else "yfinance"
+    typer.echo(f"primary price source by rule (mean corr > 0.999): {primary}")

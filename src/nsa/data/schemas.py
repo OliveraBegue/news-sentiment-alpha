@@ -16,3 +16,21 @@ NewsSchema = pa.DataFrameSchema(
     strict=True,
     coerce=False,
 )
+
+_PRICE = pa.Column(float, pa.Check.gt(0), nullable=False)
+
+PriceSchema = pa.DataFrameSchema(
+    {
+        "date": pa.Column("datetime64[ns]", nullable=False),
+        "ticker_raw": pa.Column(str, nullable=False),
+        "open": _PRICE,
+        "high": _PRICE,
+        "low": _PRICE,
+        "close": _PRICE,
+        "adj_close": _PRICE,
+        "volume": pa.Column(float, pa.Check.ge(0), nullable=False),
+    },
+    unique=["ticker_raw", "date"],
+    strict=True,
+    coerce=False,
+)
