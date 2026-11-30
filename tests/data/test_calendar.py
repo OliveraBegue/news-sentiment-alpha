@@ -1,6 +1,7 @@
 from datetime import date, time
 
 import pandas as pd
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -82,6 +83,35 @@ def test_dst_ambiguous_and_nonexistent_source_times_are_not_dropped():
     assert out.notna().all()
 
 
+@pytest.mark.parametrize(
+    "bad",
+    [
+        pd.DatetimeIndex(["2021-03-15", "2021-03-04", "2021-03-10"]),
+        pd.DatetimeIndex(["2021-03-04", "2021-03-04", "2021-03-10"]),
+        pd.DatetimeIndex(["2021-03-04 10:00", "2021-03-10"]),
+        pd.DatetimeIndex(["2021-03-04", "2021-03-10"], tz="UTC"),
+    ],
+)
+def test_invalid_sessions_raise(bad):
+    ts = pd.Series(pd.to_datetime(["2021-03-05 12:00"]))
+    with pytest.raises(ValueError):
+        assign_session(
+            ts, sessions=bad, source_tz="UTC", cutoff=time(15, 30), market_tz="America/New_York"
+        )
+
+
+def test_before_first_session_is_nat_but_first_session_day_works():
+    cfg = dict(CFG, sessions=S)
+    ts = pd.Series(pd.to_datetime(["2020-06-01 12:00", "2021-02-28 12:00", "2021-03-01 14:00"]))
+    out = assign_session(ts, source_tz="UTC", **cfg)
+    assert pd.isna(out.iloc[0]) and pd.isna(out.iloc[1])
+    assert out.iloc[2] == S[0]
+
+
+def test_early_close_boundary():
+    assert _assign("2021-11-26 17:30") == pd.Timestamp("2021-11-29")
+
+
 @settings(max_examples=200, deadline=None)
 @given(
     st.datetimes(
@@ -95,7 +125,14 @@ def test_assigned_session_is_valid_and_not_before_local_day(dt, source_tz):
     local = pd.Timestamp(dt).tz_localize(source_tz, ambiguous=False, nonexistent="shift_forward")
     local_day = local.tz_convert("America/New_York").tz_localize(None).normalize()
     if pd.isna(out):
-        assert local_day >= S[-1]
+        assert local_day >= S[-1] or local_day < S[0]
     else:
         assert out in S
         assert out >= local_day
+        assert not ((S > local_day) & (S < out)).any()
+        if out == local_day:
+            local_time = local.tz_convert("America/New_York").tz_localize(None) - local_day
+            close = session_closes(date(2021, 3, 1), date(2021, 12, 31))[out]
+            close_tod = close.tz_localize(None) - out
+            eff = min(pd.Timedelta(hours=15, minutes=30), close_tod - pd.Timedelta(minutes=30))
+            assert local_time < eff

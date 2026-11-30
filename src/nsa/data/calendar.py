@@ -56,14 +56,26 @@ def assign_session(
     ``market_tz``. If the local day is a session and the local time is strictly before
     the effective cutoff ``min(cutoff, close - 30 min)``, that session is assigned;
     otherwise the first session strictly after the local day. ``NaT`` in gives ``NaT``
-    out, and so do timestamps after the last session.
+    out, and so do timestamps after the last session and timestamps whose local date is
+    strictly before ``sessions[0]`` (callers who want the overnight news of the first
+    session must pass sessions starting one session earlier).
+
+    ``sessions`` must be a tz-naive, midnight-normalized, strictly increasing, unique
+    DatetimeIndex; otherwise ``ValueError`` is raised.
 
     DST-ambiguous local times in ``source_tz`` resolve to the non-DST (standard) reading
     and non-existent ones shift forward, so no row is silently lost.
 
     Returns naive datetime64[ns] midnight dates, same index as ``ts``, named "session".
     """
-    sessions = pd.DatetimeIndex(sessions).astype("datetime64[ns]")
+    sessions = pd.DatetimeIndex(sessions)
+    if sessions.tz is not None:
+        raise ValueError("sessions must be tz-naive")
+    if not (sessions == sessions.normalize()).all():
+        raise ValueError("sessions must be normalized to midnight")
+    if not (sessions.is_monotonic_increasing and sessions.is_unique):
+        raise ValueError("sessions must be strictly increasing and unique")
+    sessions = sessions.astype("datetime64[ns]")
     stamps = pd.to_datetime(ts).astype("datetime64[ns]")
     local = (
         stamps.dt.tz_localize(source_tz, ambiguous=False, nonexistent="shift_forward")
@@ -92,6 +104,8 @@ def assign_session(
     same = on_session & (tod < eff[safe_left]) if len(sess) else on_session
     pos = np.where(same, left, right)
     valid = ~nat & (pos < len(sess))
+    if len(sess):
+        valid &= day >= sess[0]
     out = np.full(len(day), np.datetime64("NaT", "ns"), dtype="datetime64[ns]")
     if len(sess):
         out[valid] = sess[pos[valid]]
