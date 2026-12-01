@@ -100,40 +100,35 @@ def data_ingest_prices() -> None:
     typer.echo(json.dumps(asdict(report), indent=2))
 
 
-@data_app.command("crosscheck-prices")
-def data_crosscheck_prices(
-    n_tickers: Annotated[int, typer.Option(help="Number of random tickers.")] = 30,
-    seed: Annotated[int, typer.Option(help="Sampling seed.")] = 2026,
-) -> None:
-    """Compare ingested FNSPID prices with yfinance on a random ticker sample (pre-holdout only)."""
-    import random
+def _crosscheck(settings, files: dict[str, Path], out_name: str) -> None:
+    """Compare FNSPID with yfinance for ``files`` (ticker -> Parquet) before the holdout.
+
+    Writes ``results/<out_name>`` with one row per compared ticker plus the constant columns
+    ``n_sampled`` and ``n_missing`` (tickers yfinance did not return), and exits non-zero when
+    nothing could be compared.
+    """
     from datetime import timedelta
 
     import pandas as pd
 
-    from nsa.config import load_settings
     from nsa.data.prices import compare_sources, fetch_yfinance
     from nsa.validation.holdout import guard_from_settings
 
-    settings = load_settings()
-    prices_dir = settings.paths.processed / "prices"
-    stems = sorted(p.stem for p in prices_dir.glob("*.parquet"))
-    if not stems:
-        raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
-    sample = sorted(random.Random(seed).sample(stems, min(n_tickers, len(stems))))
+    sample = sorted(files)
     start = settings.dates.dev_start
     end = settings.dates.holdout_start - timedelta(days=1)
-    fnspid = pd.concat([pd.read_parquet(prices_dir / f"{t}.parquet") for t in sample])
+    fnspid = pd.concat([pd.read_parquet(files[t]).assign(ticker_raw=t) for t in sample])
     guard = guard_from_settings(settings)
     fnspid = guard.truncate(fnspid)
     fnspid = fnspid[fnspid["date"] >= pd.Timestamp(start)]
     yf_prices = guard.check(fetch_yfinance(sample, start, end))
     result = compare_sources(fnspid, yf_prices)
-    out = settings.paths.results / "price_crosscheck.csv"
+    missing = sorted(set(sample) - set(result["ticker_raw"]))
+    result = result.assign(n_sampled=len(sample), n_missing=len(missing))
+    out = settings.paths.results / out_name
     out.parent.mkdir(parents=True, exist_ok=True)
     result.to_csv(out, index=False)
     mean_corr = float(result["return_corr"].mean()) if len(result) else float("nan")
-    missing = sorted(set(sample) - set(result["ticker_raw"]))
     n_nan_corr = int(result["return_corr"].isna().sum())
     typer.echo(f"sampled={len(sample)} compared={len(result)} missing_on_yfinance={missing}")
     typer.echo(f"tickers_with_nan_corr={n_nan_corr}")
@@ -141,8 +136,71 @@ def data_crosscheck_prices(
         typer.echo("ERROR: no ticker could be compared (empty or NaN correlations).", err=True)
         raise typer.Exit(code=1)
     typer.echo(f"mean_return_corr={mean_corr:.6f}")
-    primary = "FNSPID" if mean_corr > 0.999 else "yfinance"
-    typer.echo(f"primary price source by rule (mean corr > 0.999): {primary}")
+    typer.echo(f"median_return_corr={float(result['return_corr'].median()):.6f}")
+
+
+@data_app.command("crosscheck-prices")
+def data_crosscheck_prices(
+    n_tickers: Annotated[int, typer.Option(help="Number of random tickers.")] = 30,
+    seed: Annotated[int, typer.Option(help="Sampling seed.")] = 2026,
+) -> None:
+    """Compare ingested FNSPID prices with yfinance on a random ticker sample (pre-holdout only)."""
+    import random
+
+    from nsa.config import load_settings
+
+    settings = load_settings()
+    prices_dir = settings.paths.processed / "prices"
+    stems = sorted(p.stem for p in prices_dir.glob("*.parquet"))
+    if not stems:
+        raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
+    sample = sorted(random.Random(seed).sample(stems, min(n_tickers, len(stems))))
+    _crosscheck(settings, {t: prices_dir / f"{t}.parquet" for t in sample}, "price_crosscheck.csv")
+
+
+@data_app.command("crosscheck-members")
+def data_crosscheck_members(
+    n_tickers: Annotated[int, typer.Option(help="Number of random eligible members.")] = 30,
+    seed: Annotated[int, typer.Option(help="Sampling seed.")] = 2026,
+    min_frac: Annotated[float, typer.Option(help="Eligibility threshold.")] = 0.30,
+) -> None:
+    """Like crosscheck-prices, but samples eligible S&P 500 members (results/coverage.parquet)
+    that have a price file; writes results/price_crosscheck_members.csv."""
+    import random
+
+    import pandas as pd
+
+    from nsa.config import load_settings
+
+    settings = load_settings()
+    prices_dir = settings.paths.processed / "prices"
+    by_upper = {p.stem.upper(): p for p in prices_dir.glob("*.parquet")}
+    if not by_upper:
+        raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
+    cov = pd.read_parquet(settings.paths.results / "coverage.parquet")
+    eligible = cov.loc[cov["frac_days_with_news"] >= min_frac, "ticker"].tolist()
+    eligible = sorted(t for t in eligible if t in by_upper)
+    sample = random.Random(seed).sample(eligible, min(n_tickers, len(eligible)))
+    _crosscheck(settings, {t: by_upper[t] for t in sample}, "price_crosscheck_members.csv")
+
+
+@data_app.command("price-rejects")
+def data_price_rejects() -> None:
+    """Count rows rejected by price ingestion per ticker, year and reason (read-only rescan of
+    the price ZIP); writes results/price_rejects.csv."""
+    from nsa.config import load_settings
+    from nsa.data.prices import price_rejects
+
+    settings = load_settings()
+    zip_path = settings.paths.raw / "fnspid" / "Stock_price" / "full_history.zip"
+    if not zip_path.is_file():
+        raise typer.BadParameter(f"missing input file: {zip_path}")
+    rej = price_rejects(zip_path)
+    out = settings.paths.results / "price_rejects.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    rej.to_csv(out, index=False)
+    typer.echo(rej.groupby("reason")["n_rows"].sum().to_string())
+    typer.echo(f"wrote {out}")
 
 
 @data_app.command("tz-audit")
@@ -363,6 +421,7 @@ def report_data_audit(
             paths.processed / "prices",
             paths.processed / "factors_daily.parquet",
             paths.results,
+            holdout_start=settings.dates.holdout_start,
         )
     try:
         commit = subprocess.run(

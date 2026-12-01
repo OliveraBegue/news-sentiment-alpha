@@ -280,3 +280,19 @@ def test_crosscheck_truncates_fnspid_and_fails_on_no_comparison(tmp_path: Path, 
     assert captured["max_a"] < pd.Timestamp("2022-01-01")
     assert result.exit_code == 1
     assert "no ticker could be compared" in result.output
+
+
+def test_price_rejects_match_ingest_report(price_zip: Path, tmp_path: Path):
+    from nsa.data.prices import price_rejects
+
+    report = ingest_fnspid_prices(price_zip, tmp_path / "prices")
+    rej = price_rejects(price_zip)
+    totals = rej.groupby("reason")["n_rows"].sum().to_dict()
+    assert totals == {
+        "duplicate_date": report.rows_rejected_duplicate_date,
+        "nan": report.rows_rejected_nan,
+        "nonpositive": report.rows_rejected_nonpositive,
+    }
+    badx = rej[(rej["ticker_raw"] == "BADX") & (rej["reason"] == "nonpositive")]
+    assert badx["n_open_le0"].sum() == 1  # open=0 row; the close=-1 row has a positive open
+    assert list(rej.columns) == ["ticker_raw", "year", "reason", "n_rows", "n_open_le0"]

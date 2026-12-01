@@ -12,8 +12,8 @@ Get this wrong by even one day and the study has **look-ahead bias**: a headline
 "shares are trading higher" is matched with the same day's return it describes, and the
 "signal" looks spectacular. This is one of the most common reasons news-sentiment results fail
 to replicate. Two details make it hard: the time zone of a timestamp (a 21:00 UTC headline is
-16:00 in New York, after the close) and daylight saving (15:30 New York is 19:30 UTC in summer,
-20:30 UTC in winter).
+16:00 in New York in winter and 17:00 in summer, after the close either way) and daylight saving
+(15:30 New York is 19:30 UTC in summer, 20:30 UTC in winter).
 
 ## How this repo does it
 

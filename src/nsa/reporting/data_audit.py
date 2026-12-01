@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from nsa.data.coverage import holdout_month_min_tickers
 from nsa.data.universe import DEFAULT_TICKER_MAP, TickerMap
 from nsa.reporting.style import REFERENCE, SERIES, save_figure, style_context
 
@@ -47,6 +48,27 @@ SOURCE_ORDER = ["All_external.csv", "nasdaq_exteral_data.csv"]
 # Both price cross-checks sample 30 tickers (CLI default for `nsa data crosscheck-prices`).
 CROSSCHECK_SAMPLE_SIZE = 30
 MEGA_CAPS = ["MSFT", "AAPL", "AMZN", "META"]
+# Every artifact the renderer reads from results/; a missing one is an error, never a fallback.
+REQUIRED_ARTIFACTS = [
+    "ingest_news_report.json",
+    "ingest_prices_report.json",
+    "gate.json",
+    "build_panel_report.json",
+    "audit_inputs.json",
+    "tz_audit/time_precision.csv",
+    "tz_audit/hour_histogram.csv",
+    "tz_audit/reaction_test.csv",
+    "price_crosscheck.csv",
+    "price_crosscheck_members.csv",
+    "price_rejects.csv",
+    "unmatched_tickers.csv",
+    "coverage.parquet",
+    "coverage_by_year.csv",
+    "holdout_coverage.csv",
+    "news_by_year_source.csv",
+    "member_price_availability.csv",
+    "megacap_news_by_source.csv",
+]
 FIG_NAMES = {
     "by_year": "news_rows_by_year_source.png",
     "frac": "frac_days_with_news_dev_members.png",
@@ -66,11 +88,13 @@ def collect_audit_inputs(
     results_dir: Path,
     *,
     ticker_map_path: Path = DEFAULT_TICKER_MAP,
+    holdout_start: date = date(2022, 1, 1),
 ) -> None:
-    """Write ``news_by_year_source.csv``, ``member_price_availability.csv`` and
-    ``audit_inputs.json`` to ``results_dir``.
+    """Write ``news_by_year_source.csv``, ``megacap_news_by_source.csv``,
+    ``member_price_availability.csv`` and ``audit_inputs.json`` to ``results_dir``.
 
-    News: rows and distinct headlines per calendar year and source file (counts only).
+    News: rows and distinct headlines per calendar year and source file, and per-source rows for
+    the mega-caps (canonical id; before the holdout and in total). Counts only.
     Prices: only the file NAMES are listed (canonical id per file stem); no price is read.
     ``member_price_availability`` covers the development members in ``coverage.parquet``.
     """
@@ -87,10 +111,28 @@ def collect_audit_inputs(
         f"CAST(max(ts_source) AS DATE) AS last FROM {src} "
         "WHERE year(ts_source) >= 2009 GROUP BY 1 ORDER BY 1"
     ).df()
+    per_ticker = con.sql(
+        "SELECT ticker_raw, source_file, count(*) AS n_rows_all, "
+        f"count(*) FILTER (WHERE ts_source < TIMESTAMP '{holdout_start.isoformat()}') "
+        f"AS n_rows_dev FROM {src} WHERE ticker_raw IS NOT NULL GROUP BY 1, 2"
+    ).df()
     results_dir.mkdir(parents=True, exist_ok=True)
     by_year.to_csv(results_dir / "news_by_year_source.csv", index=False)
 
     tmap = TickerMap.from_yaml(ticker_map_path)
+    per_ticker["ticker"] = tmap.canonical_series(per_ticker["ticker_raw"])
+    sources = sorted(by_year["source_file"].unique())
+    grid = pd.MultiIndex.from_product([MEGA_CAPS, sources], names=["ticker", "source_file"])
+    mega = (
+        per_ticker[per_ticker["ticker"].isin(MEGA_CAPS)]
+        .groupby(["ticker", "source_file"])[["n_rows_dev", "n_rows_all"]]
+        .sum()
+        .reindex(grid, fill_value=0)
+        .astype("int64")
+        .reset_index()
+    )
+    mega.to_csv(results_dir / "megacap_news_by_source.csv", index=False)
+
     stems = sorted(p.stem for p in Path(prices_dir).glob("*.parquet"))
     priced = {tmap.canonical(s, date.min) for s in stems}
     members = pd.read_parquet(results_dir / "coverage.parquet", columns=["ticker"])
@@ -274,6 +316,10 @@ def render_data_audit(
     res = Path(results_dir)
     manifest_path = manifest_path or res.parent / "data" / "raw" / "MANIFEST.json"
     report_date = report_date or date.today()
+    missing = [str(p) for p in [manifest_path, *(res / a for a in REQUIRED_ARTIFACTS)]]
+    missing = [p for p in missing if not Path(p).is_file()]
+    if missing:
+        raise FileNotFoundError(f"data audit inputs missing: {', '.join(missing)}")
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     news = _read_json(res / "ingest_news_report.json")
     prices = _read_json(res / "ingest_prices_report.json")
@@ -291,8 +337,9 @@ def render_data_audit(
     hold = pd.read_csv(res / "holdout_coverage.csv")
     by_year = pd.read_csv(res / "news_by_year_source.csv")
     avail = pd.read_csv(res / "member_price_availability.csv")
-    nonpos_path = res / "price_nonpositive_by_ticker_year.csv"
-    nonpos = pd.read_csv(nonpos_path) if nonpos_path.is_file() else None
+    rejects = pd.read_csv(res / "price_rejects.csv", dtype={"year": "Int64"})
+    nonpos = rejects[rejects["reason"] == "nonpositive"]
+    mega_src = pd.read_csv(res / "megacap_news_by_source.csv")
     tmap_raw = yaml.safe_load(Path(ticker_map_path).read_text(encoding="utf-8")) or {}
     renames = tmap_raw.get("renames") or []
     config_hash = config_hash or gate.get("config_hash", "unknown")
@@ -300,7 +347,7 @@ def render_data_audit(
 
     th = gate["thresholds"]
     min_frac = float(th["min_frac"])
-    min_tickers = int(th["min_names"]) // 2
+    min_tickers = holdout_month_min_tickers(int(th["min_names"]))
     dev_y0, hold_y0, end_y = dev_start.year, holdout_start.year, data_end.year
 
     # Figures.
@@ -331,7 +378,9 @@ def render_data_audit(
     ]
     left = pd.to_datetime(no_price_members["last_member_date"]) < pd.Timestamp(holdout_start)
     n_left = int(left.sum())
-    still = no_price_members[~left].nlargest(3, "n_news")["ticker"].tolist()
+    current = pd.to_datetime(no_price_members["last_member_date"]) >= pd.Timestamp(data_end)
+    n_still = int(current.sum())
+    still = no_price_members[current].nlargest(3, "n_news")["ticker"].tolist()
     ratio = by_year.assign(r=by_year["n_rows"] / by_year["n_distinct_headlines"])
     nasdaq_ratio = ratio[ratio["source_file"] == "nasdaq_exteral_data.csv"].set_index("year")["r"]
     nasdaq_dev = nasdaq_ratio[(nasdaq_ratio.index >= dev_y0) & (nasdaq_ratio.index < hold_y0)]
@@ -478,9 +527,9 @@ def render_data_audit(
     )
     w(
         f"- When the daily panel is built, {_n(panel['rows_dropped_pre2009'])} row with an "
-        f"impossible date (before 2009) is dropped and {_n(panel['rows_unassigned'])} rows fall "
-        "outside the study's trading calendar (dated before its first session or with no "
-        "session left after them, i.e. 2009 and end-2023/2024 stamps); both are counted."
+        f"impossible date (before 2009) is dropped and {_n(panel['rows_unassigned'])} rows "
+        f"cannot be assigned to a trading session of the study calendar ({dev_y0}-{end_y}); "
+        "both are counted."
     )
     w("")
     w(
@@ -590,37 +639,31 @@ def render_data_audit(
         "unreadable."
     )
     w("")
-    if nonpos is not None:
-        tot = int(nonpos["n_rows"].sum())
-        open_share = nonpos["n_open_le0"].sum() / tot
-        study = nonpos[(nonpos["year"] >= dev_y0) & (nonpos["year"] < hold_y0)]
-        study_t = study.groupby("ticker_raw")["n_rows"].sum().sort_values(ascending=False)
-        pre_2006 = nonpos.loc[nonpos["year"] < 2006, "n_rows"].sum() / tot
-        in_members = sorted(set(study_t.index) & set(cov["ticker"].str.upper()))
-        members_s = (
-            "none of them was an S&P 500 member in that window"
-            if not in_members
-            else f"S&P 500 members among them: {', '.join(in_members)}"
-        )
-        w(
-            f"**Non-positive prices.** {_pct(open_share)} of the rejected rows have an opening "
-            f"price of zero or less, in {_n(nonpos['ticker_raw'].nunique())} tickers; "
-            f"{_pct(pre_2006)} are from before 2006 (old vendor history). In the development "
-            f"window ({dev_y0}-{hold_y0 - 1}) only {_n(study['n_rows'].sum())} rows were "
-            f"rejected, in {len(study_t)} tickers ({', '.join(study_t.index[:2])} account for "
-            f"{_n(study_t.iloc[:2].sum())}); {members_s}. Where a row is dropped, the next "
-            "close-to-close return silently spans two or more days. Plan 2 fix: set only "
-            "`open` to missing when it is non-positive and keep the close. (Per-year counts "
-            "come from a one-off read-only rescan of the price ZIP applying the ingestion "
-            "rules, `results/price_nonpositive_by_ticker_year.csv`; the ingestion report "
-            "stores only the total.)"
-        )
-    else:
-        w(
-            "**Non-positive prices.** Most rejected rows have a non-positive opening price in "
-            "old history. Dropping a row leaves a gap, so the next close-to-close return "
-            "silently spans two or more days. Plan 2 fix: set only `open` to missing."
-        )
+    tot = int(nonpos["n_rows"].sum())
+    open_share = nonpos["n_open_le0"].sum() / tot
+    study = nonpos[(nonpos["year"] >= dev_y0) & (nonpos["year"] < hold_y0)]
+    study_t = study.groupby("ticker_raw")["n_rows"].sum().sort_values(ascending=False)
+    pre_2006 = nonpos.loc[nonpos["year"] < 2006, "n_rows"].sum() / tot
+    in_members = sorted(set(study_t.index.str.upper()) & set(cov["ticker"]))
+    members_s = (
+        "none of them was an S&P 500 member in that window"
+        if not in_members
+        else f"S&P 500 members among them: {', '.join(in_members)}"
+    )
+    w(
+        f"**Non-positive prices.** {_pct(open_share)} of the rows rejected for a non-positive "
+        f"price have an opening price of zero or less; they come from "
+        f"{_n(nonpos['ticker_raw'].nunique())} tickers and {_pct(pre_2006)} are dated before "
+        f"2006. In the development window ({dev_y0}-{hold_y0 - 1}) only "
+        f"{_n(study['n_rows'].sum())} rows were rejected, in {len(study_t)} tickers "
+        f"({', '.join(study_t.index[:2])} account for {_n(study_t.iloc[:2].sum())}, of which "
+        f"{_n(study.loc[study['ticker_raw'].isin(study_t.index[:2]), 'n_open_le0'].sum())} "
+        f"have a non-positive open); {members_s}. Where a row is dropped, the next "
+        "close-to-close return silently spans two or more days. Plan 2 fix: set only `open` to "
+        "missing when it is non-positive and keep the close. Counts per ticker, year and reason "
+        "come from `nsa data price-rejects` (`results/price_rejects.csv`), which rescans the "
+        "price ZIP with the ingestion code."
+    )
     w("")
     w(
         f"**File names.** {_n(pf['n_lowercase_stems'])} of {_n(pf['n_files'])} price files have "
@@ -632,38 +675,52 @@ def render_data_audit(
     def _xc_line(df: pd.DataFrame, label: str) -> str:
         c = df["return_corr"]
         return (
-            f"| {label} | {CROSSCHECK_SAMPLE_SIZE} | {len(df)} | "
-            f"{CROSSCHECK_SAMPLE_SIZE - len(df)} | {c.median():.4f} | {c.mean():.3f} | "
+            f"| {label} | {int(df['n_sampled'].iloc[0])} | {len(df)} | "
+            f"{int(df['n_missing'].iloc[0])} | {c.median():.4f} | {c.mean():.3f} | "
             f"{c.min():.3f} |"
         )
 
     w(
         "**Cross-check against Yahoo Finance.** Daily close-to-close returns from FNSPID were "
-        "compared with yfinance (development period only) on two random samples:"
+        "compared with yfinance (development period only) on two random samples (seed 2026; "
+        "`nsa data crosscheck-prices` and `nsa data crosscheck-members`):"
     )
     w("")
     w("| sample | sampled | compared | missing on Yahoo | median corr | mean corr | min corr |")
     w("|---|---|---|---|---|---|---|")
-    w(_xc_line(xc_all, "any of the 7,691 tickers"))
+    w(_xc_line(xc_all, f"any of the {_n(prices['tickers_written'])} tickers"))
     w(_xc_line(xc_mem, "eligible S&P 500 members"))
     w("")
     worst = xc_all.nsmallest(4, "return_corr")["ticker_raw"].tolist()
+    worst_members = sorted(set(worst) & set(cov["ticker"]))
+    worst_s = (
+        "none of which was a development-period S&P 500 member"
+        if not worst_members
+        else f"S&P 500 members among them: {', '.join(worst_members)}"
+    )
     worst_m = xc_mem.nsmallest(2, "return_corr")
+    m0 = worst_m.iloc[0]
+    jump = float(m0["max_abs_ret_diff"])
+    split_k = [k for k in range(2, 6) if abs(jump - np.log(k)) < 0.01]
+    jump_s = (
+        f", consistent with a {split_k[0]}:1 split recorded in only one source" if split_k else ""
+    )
     w(
-        f"On the all-ticker sample the mean is pulled down by ETFs and obscure listings "
-        f"({', '.join(worst)}). On the names the study can actually use, agreement is high; the "
-        f"weakest are {worst_m.iloc[0]['ticker_raw']} (corr {worst_m.iloc[0]['return_corr']:.2f},"
-        f" one day differs by {worst_m.iloc[0]['max_abs_ret_diff']:.3f} in log return, i.e. a "
-        "2:1 split applied in one source only) and "
-        f"{worst_m.iloc[1]['ticker_raw']} ({worst_m.iloc[1]['return_corr']:.2f})."
+        f"On the all-ticker sample the mean is pulled down by a few tickers ({', '.join(worst)}; "
+        f"{worst_s}). On eligible members agreement is high; the weakest are "
+        f"{m0['ticker_raw']} (corr {m0['return_corr']:.2f}; its largest one-day difference is "
+        f"{jump:.3f} in log return{jump_s}) and {worst_m.iloc[1]['ticker_raw']} "
+        f"({worst_m.iloc[1]['return_corr']:.2f})."
     )
     w("")
+    n_miss_all = int(xc_all["n_missing"].iloc[0])
+    n_samp_all = int(xc_all["n_sampled"].iloc[0])
     w(
-        "**Decision.** FNSPID stays the primary price source. Yahoo lacks many delisted "
-        "companies, so switching would add survivorship bias; on study names the two sources "
-        "agree closely. Because single split days can disagree, Plan 2 adds a split/jump check "
-        "(flag days where the two sources' returns differ by more than 1%) before any return "
-        "is used."
+        f"**Decision.** FNSPID stays the primary price source. {n_miss_all} of {n_samp_all} "
+        "randomly sampled FNSPID tickers were not found on Yahoo, so switching would shrink the "
+        "universe and could add survivorship bias; on eligible members the two sources agree "
+        "closely. Because single days can disagree, Plan 2 adds a split/jump check (flag days "
+        "where the two sources' returns differ by more than 1%) before any return is used."
     )
     w("")
 
@@ -740,13 +797,20 @@ def render_data_audit(
     weakest = dev.loc[dev["frac_member_days_with_news"].idxmin()]
     late_dev = dev[dev["year"] >= dev_y0 + 1]
     weakest_late = late_dev.loc[late_dev["frac_member_days_with_news"].idxmin()]
+    no_ae = by_year_cov.loc[by_year_cov["frac_member_days_with_news_all_external"] == 0, "year"]
+    first_no_ae = int(no_ae.min()) if len(no_ae) else -1
     w(
         f"Coverage peaks in {int(dev.loc[dev['frac_member_days_with_news'].idxmax(), 'year'])} "
         f"and is thin at both ends of the development period: {int(weakest['year'])} "
         f"({_pct(weakest['frac_member_days_with_news'])}) and "
-        f"{int(weakest_late['year'])} ({_pct(weakest_late['frac_member_days_with_news'])}), the "
-        "first year with no `All_external.csv` news at all. Shares are of member-days (a member "
-        "on a trading session) that have at least one headline."
+        f"{int(weakest_late['year'])} ({_pct(weakest_late['frac_member_days_with_news'])})"
+        + (
+            ", the first year with no `All_external.csv` news on any member-day"
+            if int(weakest_late["year"]) == first_no_ae
+            else ""
+        )
+        + ". Shares are of member-days (a member on a trading session) that have at least one "
+        "headline."
     )
     w("")
     w(f"![Distribution of news coverage across development members]({rel['frac']})")
@@ -800,6 +864,40 @@ def render_data_audit(
         "no development-period news at all. The eligible set therefore leans away from the "
         'largest caps, and results cannot be read as "the S&P 500".'
     )
+    mi = mega_src.set_index(["ticker", "source_file"])
+    sources = sorted(mega_src["source_file"].unique())
+    absent = [t for t in MEGA_CAPS if mi["n_rows_all"].get((t, "All_external.csv"), 0) == 0]
+    late = [
+        t
+        for t in MEGA_CAPS
+        if mi["n_rows_dev"].get((t, "nasdaq_exteral_data.csv"), 0) == 0
+        and mi["n_rows_all"].get((t, "nasdaq_exteral_data.csv"), 0) > 0
+    ]
+    w(
+        "- Cause not investigated beyond source counts. News rows per source, before the "
+        "holdout / in all years (`results/megacap_news_by_source.csv`): "
+        + "; ".join(
+            f"{t} "
+            + ", ".join(
+                f"`{c}` {_n(mi.loc[(t, c), 'n_rows_dev'])} / {_n(mi.loc[(t, c), 'n_rows_all'])}"
+                for c in sources
+            )
+            for t in MEGA_CAPS
+        )
+        + "."
+        + (
+            f" {', '.join(absent)} {'is' if len(absent) == 1 else 'are'} absent from "
+            "`All_external.csv`."
+            if absent
+            else ""
+        )
+        + (
+            f" {', '.join(late)} {'has' if len(late) == 1 else 'have'} "
+            "`nasdaq_exteral_data.csv` rows only from the holdout onward."
+            if late
+            else ""
+        )
+    )
     w("")
 
     # 8. Limitations -------------------------------------------------------------------------
@@ -809,10 +907,10 @@ def render_data_audit(
         f"- **Survivorship.** {n_no_price} of {n_members} companies that were S&P 500 members "
         f"at some point in {dev_y0}-{hold_y0 - 1} ({_pct(n_no_price / n_members)}; "
         f"{_pct(no_price_days)} of member-days) have no FNSPID price file. {n_left} of them "
-        f"left the index before {hold_y0}, typically through acquisition or delisting, so the "
-        "priced universe tilts toward survivors; the rest include long-standing members "
-        f"that are simply missing from the vendor file (e.g. {', '.join(still)}). "
-        "Yahoo Finance is no fix: it lacks most delisted names too."
+        f"left the index before {hold_y0}, so the priced universe under-represents companies "
+        f"that exited the index; {n_still} were still members at the end of {end_y} (e.g. "
+        f"{', '.join(still)}). Yahoo Finance is not a proven fix: {n_miss_all} of {n_samp_all} "
+        "randomly sampled FNSPID tickers were not found there."
     )
     w(
         "- **Date-only timestamps.** About 99% of news has no time of day, and the zone of the "

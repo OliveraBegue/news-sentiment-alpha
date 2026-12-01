@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import zipfile
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
 from datetime import date, timedelta
 from pathlib import Path, PurePosixPath
@@ -60,37 +61,51 @@ def _is_csv_member(info: zipfile.ZipInfo) -> bool:
     return name.lower().endswith(".csv") and not name.startswith("._")
 
 
-def _clean_one(raw: pd.DataFrame, ticker: str, report: PriceIngestReport) -> pd.DataFrame:
-    """Validate and clean one ticker's raw CSV frame, updating the report counters."""
-    report.rows_read += len(raw)
+def _classify_rows(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
+    """Parse one ticker's raw CSV frame and give each row its rejection reason (or NA).
+
+    Each rejected row gets exactly one reason, in this order: ``duplicate_date`` (detected on
+    parsed dates before the NaN filter: a duplicated date is ambiguous, so every one of its rows
+    is dropped even if only one has valid values), then ``nan`` (unparseable or missing value),
+    then ``nonpositive`` (a non-positive price or negative volume).
+    """
     df = pd.DataFrame({"date": pd.to_datetime(raw["date"], errors="coerce", format="%Y-%m-%d")})
     for col in [*_PRICE_COLS, "volume"]:
         df[col] = pd.to_numeric(raw[col], errors="coerce").astype(float)
-    # Duplicates are detected on parsed dates before the NaN filter: a duplicated date is
-    # ambiguous, so every one of its rows is dropped even if only one has valid values.
+    reason = pd.Series(pd.NA, index=df.index, dtype="object")
     dup_mask = df["date"].notna() & df.duplicated("date", keep=False)
-    report.rows_rejected_duplicate_date += int(dup_mask.sum())
-    df = df[~dup_mask]
-    nan_mask = df.isna().any(axis=1)
-    report.rows_rejected_nan += int(nan_mask.sum())
-    df = df[~nan_mask]
-    bad = (df[_PRICE_COLS] <= 0).any(axis=1) | (df["volume"] < 0)
-    report.rows_rejected_nonpositive += int(bad.sum())
-    df = df[~bad]
+    reason[dup_mask] = "duplicate_date"
+    nan_mask = reason.isna() & df.isna().any(axis=1)
+    reason[nan_mask] = "nan"
+    bad = reason.isna() & ((df[_PRICE_COLS] <= 0).any(axis=1) | (df["volume"] < 0))
+    reason[bad] = "nonpositive"
+    return df, reason
+
+
+def _clean_one(raw: pd.DataFrame, ticker: str, report: PriceIngestReport) -> pd.DataFrame:
+    """Validate and clean one ticker's raw CSV frame, updating the report counters."""
+    report.rows_read += len(raw)
+    df, reason = _classify_rows(raw)
+    report.rows_rejected_duplicate_date += int((reason == "duplicate_date").sum())
+    report.rows_rejected_nan += int((reason == "nan").sum())
+    report.rows_rejected_nonpositive += int((reason == "nonpositive").sum())
+    df = df[reason.isna()]
     df = df.sort_values("date").reset_index(drop=True)
     df.insert(1, "ticker_raw", ticker)
     df["date"] = df["date"].astype("datetime64[ns]")
     return df[_COLUMNS]
 
 
-def ingest_fnspid_prices(zip_path: Path, out_dir: Path) -> PriceIngestReport:
-    """Read the FNSPID price ZIP member by member (no extraction) into per-ticker Parquet."""
-    report = PriceIngestReport()
-    out_dir.mkdir(parents=True, exist_ok=True)
+def _iter_price_csvs(zip_path: Path) -> Iterator[tuple[str, str, pd.DataFrame | None, str]]:
+    """Yield ``(member_name, ticker, raw_frame, problem)`` for each ZIP member.
+
+    ``raw_frame`` is None and ``problem`` explains why for junk members (``problem == "junk"``)
+    and unusable CSVs; otherwise ``problem`` is empty and columns are already renamed.
+    """
     with zipfile.ZipFile(zip_path) as zf:
         for info in zf.infolist():
             if not _is_csv_member(info):
-                report.members_ignored += 1
+                yield info.filename, "", None, "junk"
                 continue
             ticker = PurePosixPath(info.filename).stem
             with zf.open(info) as fh:
@@ -101,25 +116,78 @@ def ingest_fnspid_prices(zip_path: Path, out_dir: Path) -> PriceIngestReport:
                     pd.errors.EmptyDataError,
                     UnicodeDecodeError,
                 ) as exc:
-                    report.files_skipped += 1
-                    report.skipped_files.append(f"{info.filename}: unreadable ({exc})")
+                    yield info.filename, ticker, None, f"unreadable ({exc})"
                     continue
             raw = raw.rename(columns=_RENAME)
             missing = {"date", *_PRICE_COLS, "volume"} - set(raw.columns)
             if missing:
-                report.files_skipped += 1
-                report.skipped_files.append(f"{info.filename}: missing columns {sorted(missing)}")
+                yield info.filename, ticker, None, f"missing columns {sorted(missing)}"
                 continue
-            report.files_read += 1
-            df = _clean_one(raw, ticker, report)
-            if df.empty:
-                report.tickers_empty.append(ticker)
-                continue
-            PriceSchema.validate(df)
-            df.to_parquet(out_dir / f"{ticker}.parquet", index=False)
-            report.rows_written += len(df)
-            report.tickers_written += 1
+            yield info.filename, ticker, raw, ""
+
+
+def ingest_fnspid_prices(zip_path: Path, out_dir: Path) -> PriceIngestReport:
+    """Read the FNSPID price ZIP member by member (no extraction) into per-ticker Parquet."""
+    report = PriceIngestReport()
+    out_dir.mkdir(parents=True, exist_ok=True)
+    for name, ticker, raw, problem in _iter_price_csvs(zip_path):
+        if problem == "junk":
+            report.members_ignored += 1
+            continue
+        if raw is None:
+            report.files_skipped += 1
+            report.skipped_files.append(f"{name}: {problem}")
+            continue
+        report.files_read += 1
+        df = _clean_one(raw, ticker, report)
+        if df.empty:
+            report.tickers_empty.append(ticker)
+            continue
+        PriceSchema.validate(df)
+        df.to_parquet(out_dir / f"{ticker}.parquet", index=False)
+        report.rows_written += len(df)
+        report.tickers_written += 1
     return report
+
+
+def price_rejects(zip_path: Path) -> pd.DataFrame:
+    """Rows rejected by price ingestion, counted per ticker, calendar year and reason.
+
+    Uses the same reader and the same rejection rules as :func:`ingest_fnspid_prices`, so the
+    totals per reason equal the ingestion report. Columns: ``ticker_raw, year, reason, n_rows,
+    n_open_le0`` (rows among them whose open is <= 0). ``year`` is missing when the date did not
+    parse. Read-only: nothing is written.
+    """
+    frames = []
+    for _, ticker, raw, _problem in _iter_price_csvs(zip_path):
+        if raw is None:
+            continue
+        df, reason = _classify_rows(raw)
+        bad = reason.notna()
+        if not bad.any():
+            continue
+        frames.append(
+            pd.DataFrame(
+                {
+                    "ticker_raw": ticker,
+                    "year": df.loc[bad, "date"].dt.year.astype("Int64"),
+                    "reason": reason[bad],
+                    "open_le0": (df.loc[bad, "open"] <= 0).astype("int64"),
+                }
+            )
+        )
+    cols = ["ticker_raw", "year", "reason", "n_rows", "n_open_le0"]
+    if not frames:
+        return pd.DataFrame(columns=cols)
+    allr = pd.concat(frames, ignore_index=True)
+    out = (
+        allr.groupby(["ticker_raw", "year", "reason"], dropna=False)
+        .agg(n_rows=("open_le0", "size"), n_open_le0=("open_le0", "sum"))
+        .reset_index()
+        .sort_values(["year", "ticker_raw", "reason"], na_position="first")
+        .reset_index(drop=True)
+    )
+    return out[cols]
 
 
 def fetch_yfinance(tickers: list[str], start: date, end: date) -> pd.DataFrame:

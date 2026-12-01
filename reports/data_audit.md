@@ -45,7 +45,7 @@ The accounting identity (read - rejected - no ticker - empty - duplicates = writ
 - The CSVs are scanned **serially**. Article bodies contain quoted line breaks; a parallel scanner can split a file inside such a field and silently mangle rows.
 - Timestamps must match exactly `YYYY-MM-DD HH:MM:SS`; anything else would be rejected and counted (0 were).
 - Integrity check on the Nasdaq file's own row index: max + 1 = 2,491,785 and distinct values = 2,491,785, so no row went missing in parsing.
-- When the daily panel is built, 1 row with an impossible date (before 2009) is dropped and 12,156 rows fall outside the study's trading calendar (dated before its first session or with no session left after them, i.e. 2009 and end-2023/2024 stamps); both are counted.
+- When the daily panel is built, 1 row with an impossible date (before 2009) is dropped and 12,156 rows cannot be assigned to a trading session of the study calendar (2010-2023); both are counted.
 
 **Templated headlines.** Rows per distinct headline in the Nasdaq file are 1.5-2.0 in the development years but **4.9 in 2023**: the same templated headline (typically a Zacks screen listing several stocks) is attached to many tickers. These rows carry no stock-specific information and must be filtered before sentiment is scored.
 
@@ -105,20 +105,20 @@ Of 990 candidate headlines with a clock time, 246 had no price row for the assig
 
 `nsa data ingest-prices` reads 7,693 per-ticker CSVs from the FNSPID price ZIP and writes 7,691 tickers, 28,587,361 daily rows (29,677,722 read; 1,090,104 rejected for a non-positive price, 257 for missing values, 0 for duplicate dates). 2 tickers had no valid row (ESSCW, CPAAW); 0 files were unreadable.
 
-**Non-positive prices.** 99.2% of the rejected rows have an opening price of zero or less, in 772 tickers; 99.5% are from before 2006 (old vendor history). In the development window (2010-2021) only 3,666 rows were rejected, in 8 tickers (HCHC, ITRN account for 3,648); none of them was an S&P 500 member in that window. Where a row is dropped, the next close-to-close return silently spans two or more days. Plan 2 fix: set only `open` to missing when it is non-positive and keep the close. (Per-year counts come from a one-off read-only rescan of the price ZIP applying the ingestion rules, `results/price_nonpositive_by_ticker_year.csv`; the ingestion report stores only the total.)
+**Non-positive prices.** 99.2% of the rows rejected for a non-positive price have an opening price of zero or less; they come from 772 tickers and 99.5% are dated before 2006. In the development window (2010-2021) only 3,666 rows were rejected, in 8 tickers (HCHC, ITRN account for 3,648, of which 0 have a non-positive open); none of them was an S&P 500 member in that window. Where a row is dropped, the next close-to-close return silently spans two or more days. Plan 2 fix: set only `open` to missing when it is non-positive and keep the close. Counts per ticker, year and reason come from `nsa data price-rejects` (`results/price_rejects.csv`), which rescans the price ZIP with the ingestion code.
 
 **File names.** 259 of 7,691 price files have lower-case names (e.g. `nvda`). Tickers are upper-cased in the canonical id, so these files are matched normally.
 
-**Cross-check against Yahoo Finance.** Daily close-to-close returns from FNSPID were compared with yfinance (development period only) on two random samples:
+**Cross-check against Yahoo Finance.** Daily close-to-close returns from FNSPID were compared with yfinance (development period only) on two random samples (seed 2026; `nsa data crosscheck-prices` and `nsa data crosscheck-members`):
 
 | sample | sampled | compared | missing on Yahoo | median corr | mean corr | min corr |
 |---|---|---|---|---|---|---|
 | any of the 7,691 tickers | 30 | 14 | 16 | 0.9812 | 0.826 | 0.206 |
 | eligible S&P 500 members | 30 | 28 | 2 | 0.9985 | 0.989 | 0.843 |
 
-On the all-ticker sample the mean is pulled down by ETFs and obscure listings (LGOV, IBD, DXD, FLQM). On the names the study can actually use, agreement is high; the weakest are MNST (corr 0.84, one day differs by 0.693 in log return, i.e. a 2:1 split applied in one source only) and SUN (0.93).
+On the all-ticker sample the mean is pulled down by a few tickers (LGOV, IBD, DXD, FLQM; none of which was a development-period S&P 500 member). On eligible members agreement is high; the weakest are MNST (corr 0.84; its largest one-day difference is 0.693 in log return, consistent with a 2:1 split recorded in only one source) and SUN (0.93).
 
-**Decision.** FNSPID stays the primary price source. Yahoo lacks many delisted companies, so switching would add survivorship bias; on study names the two sources agree closely. Because single split days can disagree, Plan 2 adds a split/jump check (flag days where the two sources' returns differ by more than 1%) before any return is used.
+**Decision.** FNSPID stays the primary price source. 16 of 30 randomly sampled FNSPID tickers were not found on Yahoo, so switching would shrink the universe and could add survivorship bias; on eligible members the two sources agree closely. Because single days can disagree, Plan 2 adds a split/jump check (flag days where the two sources' returns differ by more than 1%) before any return is used.
 
 ## 5. Ticker mapping and universe
 
@@ -166,7 +166,7 @@ Members with the most news but no price file:
 | 2022 | 526 | 33.4% | 0.0% | 33.4% | 166 |
 | 2023 | 522 | 39.4% | 0.0% | 39.4% | 200 |
 
-Coverage peaks in 2019 and is thin at both ends of the development period: 2010 (15.2%) and 2021 (23.2%), the first year with no `All_external.csv` news at all. Shares are of member-days (a member on a trading session) that have at least one headline.
+Coverage peaks in 2019 and is thin at both ends of the development period: 2010 (15.2%) and 2021 (23.2%), the first year with no `All_external.csv` news on any member-day. Shares are of member-days (a member on a trading session) that have at least one headline.
 
 ![Distribution of news coverage across development members](figures/data_audit/frac_days_with_news_dev_members.png)
 
@@ -187,10 +187,11 @@ The pass is weaker than the headline number:
 
 - 43 of the 394 eligible names have no price file, leaving **351 eligible and priced**; 8 eligible names were members for fewer than 250 sessions. Requiring both price data and at least 250 member days leaves **343** names.
 - The largest companies are barely covered in the development period: MSFT 0.0%, AAPL 2.0%, AMZN 0.9%, META 3.7% of member days with news. 88 members with at least 250 member days have no development-period news at all. The eligible set therefore leans away from the largest caps, and results cannot be read as "the S&P 500".
+- Cause not investigated beyond source counts. News rows per source, before the holdout / in all years (`results/megacap_news_by_source.csv`): MSFT `All_external.csv` 0 / 0, `nasdaq_exteral_data.csv` 0 / 8,515; AAPL `All_external.csv` 472 / 472, `nasdaq_exteral_data.csv` 0 / 8,669; AMZN `All_external.csv` 277 / 277, `nasdaq_exteral_data.csv` 0 / 4,670; META `All_external.csv` 432 / 432, `nasdaq_exteral_data.csv` 0 / 0. MSFT is absent from `All_external.csv`. MSFT, AAPL, AMZN have `nasdaq_exteral_data.csv` rows only from the holdout onward.
 
 ## 8. Known limitations
 
-- **Survivorship.** 164 of 751 companies that were S&P 500 members at some point in 2010-2021 (21.8%; 13.9% of member-days) have no FNSPID price file. 132 of them left the index before 2022, typically through acquisition or delisting, so the priced universe tilts toward survivors; the rest include long-standing members that are simply missing from the vendor file (e.g. VZ, WMB, SPG). Yahoo Finance is no fix: it lacks most delisted names too.
+- **Survivorship.** 164 of 751 companies that were S&P 500 members at some point in 2010-2021 (21.8%; 13.9% of member-days) have no FNSPID price file. 132 of them left the index before 2022, so the priced universe under-represents companies that exited the index; 23 were still members at the end of 2023 (e.g. VZ, WMB, SPG). Yahoo Finance is not a proven fix: 16 of 30 randomly sampled FNSPID tickers were not found there.
 - **Date-only timestamps.** About 99% of news has no time of day, and the zone of the rest is unknown. The conservative convention (use from the next session) means no same-day effect can be measured.
 - **Source shift.** Development news is mostly `All_external.csv`; holdout news is 100% `nasdaq_exteral_data.csv`, which has no publisher field and, in 2023, many templated multi-ticker headlines.
 - **Mega-caps under-represented** (MSFT, AAPL, AMZN, META have almost no development-period news).
@@ -211,4 +212,4 @@ The pass is weaker than the headline number:
 
 ---
 
-Generated by `nsa report data-audit` | config_hash `2ab2c53bc63b` | commit `48c24d0` | 2026-12-01
+Generated by `nsa report data-audit` | config_hash `2ab2c53bc63b` | commit `bb4bdc3` | 2026-12-01

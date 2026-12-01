@@ -40,7 +40,8 @@ if the mean return correlation is > 0.999, otherwise yfinance.
 
 Result (real run): on the all-ticker sample only 14 of 30 tickers exist on yfinance and the mean
 correlation is 0.826, dragged down by ETFs and obscure listings, so the naive rule says yfinance.
-A second sample of 30 random eligible S&P 500 members (`results/price_crosscheck_members.csv`,
+A second sample of 30 random eligible S&P 500 members (`nsa data crosscheck-members`,
+`results/price_crosscheck_members.csv`,
 28 compared) gives median 0.9985 and mean 0.989. Decision: FNSPID stays primary, because yfinance
 lacks delisted names (survivorship) and agreement on study names is high; the rule is evaluated
 on eligible members by median correlation. A split/jump consistency check is required before

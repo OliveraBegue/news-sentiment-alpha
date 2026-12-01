@@ -4,6 +4,7 @@ from datetime import date
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from nsa.reporting.data_audit import SECTION_TITLES, collect_audit_inputs, render_data_audit
 
@@ -93,6 +94,8 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
             "return_corr": [0.999, 0.95],
             "max_abs_ret_diff": [0.01, 0.2],
             "n_days_abs_diff_gt_1pct": [0, 2],
+            "n_sampled": [3, 3],
+            "n_missing": [1, 1],
         }
     )
     _write_csv(res / "price_crosscheck.csv", xcheck)
@@ -113,13 +116,25 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
         ),
     )
     _write_csv(
-        res / "price_nonpositive_by_ticker_year.csv",
+        res / "price_rejects.csv",
         pd.DataFrame(
             {
-                "ticker_raw": ["OLD", "XYZ"],
-                "year": [1999, 2012],
-                "n_rows": [25, 5],
-                "n_open_le0": [25, 4],
+                "ticker_raw": ["OLD", "XYZ", "NN"],
+                "year": [1999, 2012, 2012],
+                "reason": ["nonpositive", "nonpositive", "nan"],
+                "n_rows": [25, 5, 1],
+                "n_open_le0": [25, 4, 0],
+            }
+        ),
+    )
+    _write_csv(
+        res / "megacap_news_by_source.csv",
+        pd.DataFrame(
+            {
+                "ticker": [t for t in ["MSFT", "AAPL", "AMZN", "META"] for _ in range(2)],
+                "source_file": ["All_external.csv", "nasdaq_exteral_data.csv"] * 4,
+                "n_rows_dev": [0, 10, 5, 1, 3, 2, 4, 0],
+                "n_rows_all": [0, 20, 5, 2, 3, 4, 4, 1],
             }
         ),
     )
@@ -283,6 +298,23 @@ def test_render_on_fixture_results(tmp_path):
     # Numbers flow from the artifacts, not from constants.
     assert "PASS" in text
     assert "25.0%" in text  # survivorship: 1 of 4 development members has no price file
+    assert "MSFT is absent from `All_external.csv`" in text
+    assert "META has `nasdaq_exteral_data.csv` rows only from the holdout onward." in text
+
+
+def test_render_raises_when_an_artifact_is_missing(tmp_path):
+    res, manifest, tmap = _fixture_results(tmp_path / "m")
+    (res / "price_rejects.csv").unlink()
+    with pytest.raises(FileNotFoundError, match="price_rejects.csv"):
+        render_data_audit(
+            res,
+            tmp_path / "m" / "out.md",
+            tmp_path / "m" / "figs",
+            manifest_path=manifest,
+            ticker_map_path=tmap,
+            report_date=date(2026, 12, 1),
+        )
+    assert not (tmp_path / "m" / "out.md").exists()
 
 
 def test_render_is_deterministic(tmp_path):
@@ -297,7 +329,7 @@ def test_collect_audit_inputs(tmp_path):
     pd.DataFrame(
         {
             "ts_source": pd.to_datetime(["2015-01-02", "2015-01-02", "2015-03-01"]),
-            "ticker_raw": ["AAA", "BBB", "AAA"],
+            "ticker_raw": ["AAA", "FB", "AAA"],
             "headline_hash": ["h1", "h1", "h2"],
             "source_file": ["nasdaq_exteral_data.csv"] * 3,
         }
@@ -329,6 +361,10 @@ def test_collect_audit_inputs(tmp_path):
     ]
     avail = pd.read_csv(res / "member_price_availability.csv").set_index("ticker")
     assert avail["has_price_file"].to_dict() == {"AAA": 1, "BBB": 1, "CCC": 0, "META": 1}
+    mega = pd.read_csv(res / "megacap_news_by_source.csv")
+    meta = mega[mega["ticker"] == "META"].set_index("source_file")
+    assert meta.loc["nasdaq_exteral_data.csv", "n_rows_all"] == 1  # FB row mapped to META
+    assert set(mega["ticker"]) == {"MSFT", "AAPL", "AMZN", "META"}
     info = json.loads((res / "audit_inputs.json").read_text())
     assert info["price_files"] == {"n_files": 3, "n_lowercase_stems": 1}
     assert info["factors"]["first_date"] == "2015-01-02"

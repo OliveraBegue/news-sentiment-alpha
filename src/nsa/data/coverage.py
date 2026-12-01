@@ -307,6 +307,11 @@ def coverage_by_year(
     return out.reset_index()
 
 
+def holdout_month_min_tickers(min_names: int) -> int:
+    """Member tickers with news needed for a holdout month to count as covered."""
+    return min_names // 2
+
+
 @dataclass
 class GateResult:
     passed: bool
@@ -329,7 +334,7 @@ def evaluate_gate(
     lists each failed criterion (empty when the gate passes).
     """
     n_eligible = int((cov["frac_days_with_news"] >= min_frac).sum())
-    min_tickers = min_names // 2
+    min_tickers = holdout_month_min_tickers(min_names)
     months = int((hold["n_tickers_with_news"] >= min_tickers).sum())
     reasons = []
     if n_eligible < min_names:
