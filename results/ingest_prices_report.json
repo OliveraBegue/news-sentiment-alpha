@@ -3,14 +3,12 @@
   "files_skipped": 0,
   "members_ignored": 7695,
   "skipped_files": [],
-  "tickers_empty": [
-    "ESSCW",
-    "CPAAW"
-  ],
+  "tickers_empty": [],
   "rows_read": 29677722,
-  "rows_rejected_nonpositive": 1090104,
+  "rows_rejected_nonpositive": 13704,
+  "rows_open_set_nan": 1076400,
   "rows_rejected_duplicate_date": 0,
   "rows_rejected_nan": 257,
-  "rows_written": 28587361,
-  "tickers_written": 7691
+  "rows_written": 29663761,
+  "tickers_written": 7693
 }

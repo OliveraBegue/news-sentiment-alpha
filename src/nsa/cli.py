@@ -300,18 +300,20 @@ def data_price_rejects() -> None:
 def data_price_gaps(ctx: typer.Context) -> None:
     """Missing opens and missed NYSE sessions per S&P 500 member over the study window
     (dev_start .. holdout_start - 1); writes results/price_gaps_members.csv."""
-    from datetime import timedelta
+    from datetime import date, timedelta
 
     import pandas as pd
 
     from nsa.artifacts import write_artifact
     from nsa.config import load_settings
-    from nsa.data.loaders import load_prices
+    from nsa.data.loaders import load_prices, price_files, prices_dir, ticker_map
     from nsa.data.prices import gap_summary, sessions_covering
 
     settings = load_settings()
     cov = pd.read_parquet(settings.paths.results / "coverage.parquet")  # loader-exempt: results/
-    members = sorted(cov.loc[cov["has_price_file"], "ticker"])
+    tmap = ticker_map(settings)
+    priced = {tmap.canonical(stem, date.min) for stem in price_files(prices_dir(settings))}
+    members = sorted(set(cov["ticker"]) & priced)  # members without a price file have no rows
     guard = _holdout_guard(ctx, settings, truncate=True)
     prices = load_prices(members, settings, guard, truncate=True)
     end = settings.dates.holdout_start - timedelta(days=1)
