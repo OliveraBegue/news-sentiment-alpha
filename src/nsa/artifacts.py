@@ -14,15 +14,26 @@ from nsa.config import Settings, config_hash
 
 
 def _git_commit() -> str:
+    """Short HEAD hash, suffixed ``+dirty`` when tracked files have uncommitted changes."""
+    cwd = Path(__file__).resolve().parent
     try:
-        out = subprocess.run(
+        head = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
             capture_output=True,
             text=True,
             check=True,
-            cwd=Path(__file__).resolve().parent,
-        )
-        return out.stdout.strip() or "unknown"
+            cwd=cwd,
+        ).stdout.strip()
+        if not head:
+            return "unknown"
+        status = subprocess.run(
+            ["git", "status", "--porcelain", "--untracked-files=no"],
+            capture_output=True,
+            text=True,
+            check=True,
+            cwd=cwd,
+        ).stdout.strip()
+        return f"{head}+dirty" if status else head
     except (OSError, subprocess.SubprocessError):
         return "unknown"
 
