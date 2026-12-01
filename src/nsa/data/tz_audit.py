@@ -14,6 +14,7 @@ import pandas as pd
 
 from nsa.data.calendar import assign_session, trading_sessions
 from nsa.data.prices import daily_returns
+from nsa.data.universe import DEFAULT_TICKER_MAP, TickerMap
 
 DEFAULT_PATTERN = r"shares are trading (higher|lower)"
 _NULL_LABEL = "<null>"
@@ -95,6 +96,7 @@ def reaction_test(
     pattern: str = DEFAULT_PATTERN,
     cutoff: time = time(15, 30),
     market_tz: str = "America/New_York",
+    ticker_map: TickerMap | None = None,
 ) -> pd.DataFrame:
     """Sign agreement between 'shares are trading higher/lower' headlines and returns.
 
@@ -104,6 +106,10 @@ def reaction_test(
     ``ret_cc`` (``hit_rate_same``) and with the previous session's (``hit_rate_prev``):
     a headline describing an intraday move belongs to the session it was published in,
     so a wrong timezone shifts the match to the adjacent session. Pure measurement.
+
+    Tickers on both sides are canonicalised with ``ticker_map`` (default: the repo map) before
+    any comparison, so price file stems (lower-case) join with upper-case news tickers and
+    renamed symbols resolve to one id. ``ticker_raw`` in the output logic means that id.
 
     Headlines are deduplicated on (ticker_raw, headline_hash, assigned session) before
     the hit rates (``title`` stands in when there is no ``headline_hash`` column).
@@ -116,8 +122,12 @@ def reaction_test(
     with a zero or NaN return; ``n`` / ``hit_rate_same`` the rest; ``n_prev`` /
     ``hit_rate_prev`` the same for the previous session.
     """
-    rets = daily_returns(prices)[["ticker_raw", "date", "ret_cc"]]
-    cand = news[_has_time(news["ts_source"])]
+    tmap = ticker_map or TickerMap.from_yaml(DEFAULT_TICKER_MAP)
+    rets = daily_returns(prices)[["ticker_raw", "date", "ret_cc"]].copy()
+    rets["ticker_raw"] = tmap.canonical_series(rets["ticker_raw"])
+    rets = rets.drop_duplicates(["ticker_raw", "date"])
+    cand = news[_has_time(news["ts_source"])].copy()
+    cand["ticker_raw"] = tmap.canonical_series(cand["ticker_raw"])
     found = cand["title"].str.extract(f"(?i){pattern}", expand=True)[0].str.lower()
     cand = cand.assign(sign=found.map({"higher": 1, "lower": -1}))
     cand = cand[cand["sign"].notna()]

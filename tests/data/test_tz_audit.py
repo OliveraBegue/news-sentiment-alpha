@@ -150,3 +150,11 @@ def test_hour_histogram_normalizes_publisher_whitespace():
     out = hour_histogram(news)
     assert list(out.columns) == ["Seeking Alpha"]
     assert out.to_numpy().sum() == 2
+
+
+def test_reaction_test_joins_lowercase_price_stems_with_uppercase_news_tickers():
+    news, prices, _ = _synthetic("America/New_York", 16, target_offset=1)
+    prices = prices.assign(ticker_raw=prices["ticker_raw"].str.lower())  # file stems are lower-case
+    res = reaction_test(news, prices, ["America/New_York"]).iloc[0]
+    assert res["n_tickers_absent"] == 0
+    assert res["hit_rate_same"] > 0.95
