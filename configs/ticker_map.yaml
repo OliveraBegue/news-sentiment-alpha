@@ -1,0 +1,106 @@
+# Canonical ticker map (see src/nsa/data/universe.py).
+#
+# canonical(ticker_raw) = class-separator normalisation, then follow `renames` to the most
+# recent symbol. One company = one id over time. `since` is documentation only and never changes
+# the answer. Single definition: the date of the news title announcing the rename if there is
+# one, else the first news row under the NEW symbol, else the first constituents snapshot with
+# the NEW symbol (FB only: META has no news rows).
+#
+# Every rename below is justified from the repo's own data (news titles, price files and the
+# constituents CSV), NOT from memory. Evidence tags:
+#   [title]  a news title of the OLD ticker states the rename / new symbol
+#   [abut]   OLD news ends right before NEW news begins, same company in titles
+#   [price]  the NEW price file has rows from years before the NEW symbol could exist, i.e. it
+#            carries the OLD company's history (OLD has no price file at all)
+#   [swap]   the constituents CSV drops OLD and adds NEW in the same snapshot
+# Each OLD symbol was checked for reuse by another company, with ONE known exception: CCE (see
+# its entry).
+#
+# Deliberately NOT mapped (symbol reuse or unverifiable; see results/unmatched_tickers.csv):
+#   WTW -> WW   WTW news before 2018-09 is Weight Watchers (renamed WW) but WTW is also the
+#               Willis Towers Watson constituent from 2022; a date-free map would merge them.
+#   ESV -> VAL  VAL news from 2010 is Valspar; VAL is Valaris only from 2019-07.
+#   ACE -> CB   ACE and the old Chubb Corp (constituent CB) coexisted until 2016-01.
+#   NLOK -> GEN GEN's price file is a different company (close 1.37 vs NLOK 23.4 on 2019-11-04).
+#   Q -> IQV    Q news mixes Qwest and Quintiles.
+#   STI -> TFC  SunTrust was acquired, not renamed.
+
+share_class_separator:
+  canonical: "."
+  variants: ["-", "/", "_"]
+
+renames:
+  # FB: news and constituents (swap on 2022-06-09) use META afterwards; FNSPID prices use FB.
+  - {from: FB, to: META, since: 2022-06-09}
+
+  # BBT: [title] 2019-12-09 "bb&t and suntrust merge under truist name"; [abut] BBT news ends
+  # 2019-12-09, TFC news starts 2019-12-13 ("3 reasons to like the new truist financial");
+  # [price] TFC price file starts 1980-03-31; [swap] 2019-12-09.
+  - {from: BBT, to: TFC, since: 2019-12-09}
+
+  # HCP: [title] 2019-10-30 "hcp becomes healthpeak properties"; [abut] HCP news ends 2019-12-11,
+  # PEAK news starts 2019-11-21; [price] PEAK price file starts 1985-05-23; [swap] 2019-11-05.
+  - {from: HCP, to: PEAK, since: 2019-10-30}
+
+  # JEC: [title] 2019-12-10 "jacobs begins trading today as j" (and 2019-11-24 "begin trading on
+  # nyse under ticker symbol 'j' on dec. 10, 2019"); [price] J price file starts 1980-03-17;
+  # [swap] 2019-12-10. J has no news rows, JEC has 1856.
+  - {from: JEC, to: J, since: 2019-12-10}
+
+  # SYMC: [title] 2019-11-04 "symantec ... change its name to nortonlifelock, will trade on nasdaq
+  # under ticker 'nlok'"; [price] NLOK price file starts 2019-03-08, before the symbol existed
+  # (SYMC has no price file); [swap] 2019-11-05.
+  - {from: SYMC, to: NLOK, since: 2019-11-04}
+
+  # HRS: [title] 2019-06-24 "harris-l3 merger gets regulatory nod, l3harris set for debut";
+  # [abut] HRS news ends 2019-08-13, LHX news starts 2019-07-05 ("the creation of l3 harris");
+  # [price] LHX price file starts 1981-12-31; [swap] 2019-06-01.
+  - {from: HRS, to: LHX, since: 2019-06-24}
+
+  # TMK: [abut] TMK news ends 2019-09-02, GL news starts 2019-08-19 ("globe life ..."); a 2020-04
+  # GL title reads "torchmark (tmk) q1 2020 earnings call transcript"; [price] GL price file
+  # starts 1987-12-30; [swap] 2019-08-08.
+  - {from: TMK, to: GL, since: 2019-08-19}
+
+  # MHFI: [title] 2016-04-15 "mcgraw hill financial selling j.d. power, becoming s&p global";
+  # [price] SPGI price file starts 2015-01-02, before the symbol existed (MHFI has no price file);
+  # MHFI news ends 2016-04-27. SPGI has no news rows.
+  - {from: MHFI, to: SPGI, since: 2016-04-15}
+
+  # CBG: [title] 2011-10-03 "cb richard ellis group changes name to cbre group"; CBG news
+  # (893 rows) spans 2009-2018 under both names; CBRE has no news or price rows.
+  - {from: CBG, to: CBRE, since: 2011-10-03}
+
+  # CCE: the symbol covers TWO companies. Old Coca-Cola Enterprises until its 2010 acquisition by
+  # KO, then the European spin-out that kept the symbol (CCEP price file: raw close 31.80 ->
+  # 22.01 on 2010-10-04 while adj_close stays continuous, i.e. a corporate-action break inside one
+  # file). Mapped to one id on purpose: one listed line carried by the data vendors.
+  # [title] CCE news from 2016-04-12 names "coca-cola european partners" (68 rows to 2018-10-25);
+  # [abut] CCE news ends 2018-11-06, CCEP news starts 2018-11-19; [price] CCEP price file starts
+  # 1986-11-24. CAUTION: the constituents CSV lists both CCE and CCEP in the 64 snapshots
+  # 2016-01-04..2016-05-24. That is a source-data duplicate (the fja05680 backfill adds CCEP on
+  # 2016-01-04 without removing anything), not two members; use members_on_canonical().
+  - {from: CCE, to: CCEP, since: 2018-11-19}
+
+  # KORS: [title] 2018-09-25 "michael kors acquires versace and to be renamed capri holdings
+  # limited"; CPRI news from 2019-01-10 mentions "michael kors" (25 rows); [price] CPRI price file
+  # starts 2011-12-15 (the KORS IPO date in KORS news, 2011-12-12). CAUTION: the constituents CSV
+  # lists both KORS and CPRI in 328 snapshots (2016-01-04..2018-09-18). Source-data duplicate (the
+  # fja05680 backfill adds CPRI on 2016-01-04 without removing anything), not two members; use
+  # members_on_canonical().
+  - {from: KORS, to: CPRI, since: 2018-09-25}
+
+  # DDR: [title] 2018-10-09 "ddr reports corporate name change to site centers, will trade on nyse
+  # under symbol 'sitc'"; [abut] DDR news ends 2018-10-10, SITC news starts 2018-10-22.
+  - {from: DDR, to: SITC, since: 2018-10-09}
+
+# Free-text notes copied into the `note` column of results/unmatched_tickers.csv.
+notes:
+  WTW: >-
+    News under WTW before 2022 is Weight Watchers (renamed WW in 2018); the constituent is
+    Willis Towers Watson from 2022. Not mapped: a date-free map would merge two companies.
+  ESV: Title says renamed Valaris (VAL), but VAL news before 2019-07 is Valspar. Not mapped.
+  CB: ACE became Chubb (CB) in 2016 but old Chubb Corp held CB until then. Not mapped.
+  CEG: Old Constellation Energy Group until 2012, a different company from the 2022 CEG.
+  BRK.B: News exists (BRK.B, BRK.A); no price file under any BRK/BRK-B/BRK_B variant.
+  BF.B: News exists (BF.B, BF.A); no price file under any BF.B variant.

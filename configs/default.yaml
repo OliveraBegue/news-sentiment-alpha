@@ -1,0 +1,33 @@
+paths:
+  root: "."
+  raw: data/raw
+  interim: data/interim
+  processed: data/processed
+  results: results
+  reports: reports
+
+dates:
+  # PROVISIONAL: dev_start and data_end stay as is until the Task 11 coverage audit.
+  dev_start: 2010-01-01
+  holdout_start: 2022-01-01
+  data_end: 2023-12-31
+
+news:
+  # UNDETERMINED: UTC is a placeholder, not evidence of UTC. Task 7 audit (results/tz_audit/):
+  # ~99% of timestamps are date-only and the reaction test ties UTC vs America/New_York, so
+  # the time zone of the remaining timed rows is unidentifiable.
+  # Signal construction treats all timestamps as date-only (controller ruling, see
+  # docs/data_notes.md).
+  source_tz: UTC
+  cutoff: "15:30"
+  market_tz: America/New_York
+  # true: news stamped on calendar date D feeds the first NYSE session strictly AFTER D (as if
+  # published at the end of D in market_tz), whatever its time of day; source_tz and cutoff
+  # are not used. false: assign by the timestamp in source_tz with the cutoff above.
+  date_only_convention: true
+
+sources:
+  fnspid_repo: Zihan1004/FNSPID
+  fnspid_revision: bf9189c41527198897d1af3e17b1a0095279fc45
+  sp500_repo: fja05680/sp500
+  sp500_commit: a2430f2af0c79ddf0748e91de11bdeb1616ab5a7

@@ -1,0 +1,3 @@
+tz,n_candidates,n_out_of_price_range,n_tickers_absent,n_assigned,n_dedup,n_unmatched,n_zero_or_nan_ret,n,hit_rate_same,n_prev,hit_rate_prev
+UTC,990,0,138,990,990,220,12,758,0.816622691292876,757,0.5310435931307794
+America/New_York,990,0,138,990,990,220,12,758,0.816622691292876,757,0.5310435931307794

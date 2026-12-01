@@ -1,0 +1,9 @@
+ticker,source_file,n_rows_dev,n_rows_all
+MSFT,All_external.csv,0,0
+MSFT,nasdaq_exteral_data.csv,0,8515
+AAPL,All_external.csv,472,472
+AAPL,nasdaq_exteral_data.csv,0,8669
+AMZN,All_external.csv,277,277
+AMZN,nasdaq_exteral_data.csv,0,4670
+META,All_external.csv,432,432
+META,nasdaq_exteral_data.csv,0,0

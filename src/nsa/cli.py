@@ -1,0 +1,460 @@
+"""Command-line interface for nsa."""
+
+import json
+from dataclasses import asdict
+from enum import StrEnum
+from pathlib import Path
+from typing import Annotated
+
+import typer
+
+from nsa import __version__
+
+app = typer.Typer(help="news-sentiment-alpha research pipeline.", no_args_is_help=True)
+data_app = typer.Typer(help="Data acquisition and processing commands.", no_args_is_help=True)
+report_app = typer.Typer(help="Reporting commands.", no_args_is_help=True)
+app.add_typer(data_app, name="data")
+app.add_typer(report_app, name="report")
+
+
+@app.command()
+def version() -> None:
+    """Print the package version."""
+    typer.echo(__version__)
+
+
+class Source(StrEnum):
+    fnspid_news = "fnspid-news"
+    fnspid_prices = "fnspid-prices"
+    sp500 = "sp500"
+    ff = "ff"
+
+
+@data_app.command("download")
+def data_download(
+    only: Annotated[
+        list[Source] | None, typer.Option("--only", help="Limit to these sources (repeatable).")
+    ] = None,
+) -> None:
+    """Download pinned raw data sources and update raw/MANIFEST.json."""
+    from nsa.config import load_settings
+    from nsa.data import download as dl
+
+    settings = load_settings()
+    raw = settings.paths.raw
+    chosen = set(only) if only else set(Source)
+    paths: list[Path] = []
+    news = [f for f in dl.FNSPID_FILES if f.startswith("Stock_news/")]
+    prices = [f for f in dl.FNSPID_FILES if f.startswith("Stock_price/")]
+    rev = settings.sources.fnspid_revision
+    if Source.fnspid_news in chosen:
+        paths += dl.download_fnspid(raw, rev, news)
+    if Source.fnspid_prices in chosen:
+        paths += dl.download_fnspid(raw, rev, prices)
+    if Source.sp500 in chosen:
+        paths.append(dl.download_sp500(raw, settings.sources.sp500_commit))
+    if Source.ff in chosen:
+        paths += dl.download_ff(raw)
+    for path in paths:
+        entry = dl.manifest_entry(raw, path)
+        typer.echo(f"{entry['file']}  {entry['bytes']} bytes  sha256={entry['sha256'][:12]}")
+
+
+@data_app.command("manifest")
+def data_manifest() -> None:
+    """Write results/raw_manifest.json (file, source, revision, sha256, bytes) from data/raw."""
+    from nsa.config import load_settings
+    from nsa.data import download as dl
+
+    settings = load_settings()
+    out = settings.paths.results / "raw_manifest.json"
+    entries = dl.write_public_manifest(settings.paths.raw, out)
+    typer.echo(f"wrote {out} ({len(entries)} files)")
+
+
+@data_app.command("ingest-news")
+def data_ingest_news() -> None:
+    """Ingest FNSPID news CSVs into year-partitioned Parquet and save the ingest report."""
+    from nsa.config import load_settings
+    from nsa.data.news import ingest_news
+
+    settings = load_settings()
+    src = settings.paths.raw / "fnspid" / "Stock_news"
+    csvs = [src / "All_external.csv", src / "nasdaq_exteral_data.csv"]
+    missing = [p for p in csvs if not p.is_file()]
+    if missing:
+        raise typer.BadParameter(f"missing input files: {', '.join(map(str, missing))}")
+    report = ingest_news(
+        csvs,
+        settings.paths.processed / "news",
+        tmp_dir=settings.paths.interim / "duckdb_tmp",
+    )
+    out = settings.paths.results / "ingest_news_report.json"
+    report.save(out)
+    typer.echo(json.dumps(asdict(report), indent=2))
+    if report.rows_read and report.rows_rejected / report.rows_read > 0.005:
+        typer.echo("WARNING: rejected rows exceed 0.5% of rows read; investigate.", err=True)
+        raise typer.Exit(code=1)
+
+
+@data_app.command("ingest-prices")
+def data_ingest_prices() -> None:
+    """Ingest the FNSPID price ZIP into per-ticker Parquet and save the ingest report."""
+    from nsa.config import load_settings
+    from nsa.data.prices import ingest_fnspid_prices
+
+    settings = load_settings()
+    zip_path = settings.paths.raw / "fnspid" / "Stock_price" / "full_history.zip"
+    if not zip_path.is_file():
+        raise typer.BadParameter(f"missing input file: {zip_path}")
+    report = ingest_fnspid_prices(zip_path, settings.paths.processed / "prices")
+    report.save(settings.paths.results / "ingest_prices_report.json")
+    typer.echo(json.dumps(asdict(report), indent=2))
+
+
+def _crosscheck(settings, files: dict[str, Path], out_name: str) -> None:
+    """Compare FNSPID with yfinance for ``files`` (ticker -> Parquet) before the holdout.
+
+    Writes ``results/<out_name>`` with one row per compared ticker plus the constant columns
+    ``n_sampled`` and ``n_missing`` (tickers yfinance did not return), and exits non-zero when
+    nothing could be compared.
+    """
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from nsa.data.prices import compare_sources, fetch_yfinance
+    from nsa.validation.holdout import guard_from_settings
+
+    sample = sorted(files)
+    start = settings.dates.dev_start
+    end = settings.dates.holdout_start - timedelta(days=1)
+    fnspid = pd.concat([pd.read_parquet(files[t]).assign(ticker_raw=t) for t in sample])
+    guard = guard_from_settings(settings)
+    fnspid = guard.truncate(fnspid)
+    fnspid = fnspid[fnspid["date"] >= pd.Timestamp(start)]
+    yf_prices = guard.check(fetch_yfinance(sample, start, end))
+    result = compare_sources(fnspid, yf_prices)
+    missing = sorted(set(sample) - set(result["ticker_raw"]))
+    result = result.assign(n_sampled=len(sample), n_missing=len(missing))
+    out = settings.paths.results / out_name
+    out.parent.mkdir(parents=True, exist_ok=True)
+    result.to_csv(out, index=False)
+    mean_corr = float(result["return_corr"].mean()) if len(result) else float("nan")
+    n_nan_corr = int(result["return_corr"].isna().sum())
+    typer.echo(f"sampled={len(sample)} compared={len(result)} missing_on_yfinance={missing}")
+    typer.echo(f"tickers_with_nan_corr={n_nan_corr}")
+    if len(result) == 0 or mean_corr != mean_corr:
+        typer.echo("ERROR: no ticker could be compared (empty or NaN correlations).", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(f"mean_return_corr={mean_corr:.6f}")
+    typer.echo(f"median_return_corr={float(result['return_corr'].median()):.6f}")
+
+
+@data_app.command("crosscheck-prices")
+def data_crosscheck_prices(
+    n_tickers: Annotated[int, typer.Option(help="Number of random tickers.")] = 30,
+    seed: Annotated[int, typer.Option(help="Sampling seed.")] = 2026,
+) -> None:
+    """Compare ingested FNSPID prices with yfinance on a random ticker sample (pre-holdout only)."""
+    import random
+
+    from nsa.config import load_settings
+
+    settings = load_settings()
+    prices_dir = settings.paths.processed / "prices"
+    stems = sorted(p.stem for p in prices_dir.glob("*.parquet"))
+    if not stems:
+        raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
+    sample = sorted(random.Random(seed).sample(stems, min(n_tickers, len(stems))))
+    _crosscheck(settings, {t: prices_dir / f"{t}.parquet" for t in sample}, "price_crosscheck.csv")
+
+
+@data_app.command("crosscheck-members")
+def data_crosscheck_members(
+    n_tickers: Annotated[int, typer.Option(help="Number of random eligible members.")] = 30,
+    seed: Annotated[int, typer.Option(help="Sampling seed.")] = 2026,
+    min_frac: Annotated[float, typer.Option(help="Eligibility threshold.")] = 0.30,
+) -> None:
+    """Like crosscheck-prices, but samples eligible S&P 500 members (results/coverage.parquet)
+    that have a price file; writes results/price_crosscheck_members.csv."""
+    import random
+
+    import pandas as pd
+
+    from nsa.config import load_settings
+
+    settings = load_settings()
+    prices_dir = settings.paths.processed / "prices"
+    by_upper = {p.stem.upper(): p for p in prices_dir.glob("*.parquet")}
+    if not by_upper:
+        raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
+    cov = pd.read_parquet(settings.paths.results / "coverage.parquet")
+    eligible = cov.loc[cov["frac_days_with_news"] >= min_frac, "ticker"].tolist()
+    eligible = sorted(t for t in eligible if t in by_upper)
+    sample = random.Random(seed).sample(eligible, min(n_tickers, len(eligible)))
+    _crosscheck(settings, {t: by_upper[t] for t in sample}, "price_crosscheck_members.csv")
+
+
+@data_app.command("price-rejects")
+def data_price_rejects() -> None:
+    """Count rows rejected by price ingestion per ticker, year and reason (read-only rescan of
+    the price ZIP); writes results/price_rejects.csv."""
+    from nsa.config import load_settings
+    from nsa.data.prices import price_rejects
+
+    settings = load_settings()
+    zip_path = settings.paths.raw / "fnspid" / "Stock_price" / "full_history.zip"
+    if not zip_path.is_file():
+        raise typer.BadParameter(f"missing input file: {zip_path}")
+    rej = price_rejects(zip_path)
+    out = settings.paths.results / "price_rejects.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    rej.to_csv(out, index=False)
+    typer.echo(rej.groupby("reason")["n_rows"].sum().to_string())
+    typer.echo(f"wrote {out}")
+
+
+@data_app.command("tz-audit")
+def data_tz_audit(
+    candidates: Annotated[
+        list[str] | None, typer.Option("--tz", help="Candidate source timezones (repeatable).")
+    ] = None,
+) -> None:
+    """Audit the timezone and time precision of news timestamps; write results/tz_audit/*.csv."""
+    import duckdb
+    import pandas as pd
+
+    from nsa.config import load_settings
+    from nsa.data.tz_audit import hour_histogram, reaction_test, time_precision_table
+    from nsa.validation.holdout import guard_from_settings
+
+    settings = load_settings()
+    glob = (settings.paths.processed / "news" / "**" / "*.parquet").as_posix()
+    prices_dir = settings.paths.processed / "prices"
+    files = sorted(prices_dir.glob("*.parquet"))
+    if not files:
+        raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
+    tzs = candidates or ["UTC", "America/New_York"]
+    guard = guard_from_settings(settings)
+    holdout = settings.dates.holdout_start.isoformat()
+    src = f"read_parquet('{glob}', hive_partitioning=true)"
+    con = duckdb.connect()
+    # Pre-holdout rows only: the audit must not look at holdout-period data.
+    light = con.sql(
+        f"SELECT ts_source, source_file FROM {src} WHERE ts_source < TIMESTAMP '{holdout}'"
+    ).df()
+    precision = time_precision_table(light)
+    del light
+    timed = con.sql(
+        f"SELECT ts_source, ticker_raw, title, headline_hash, publisher, source_file FROM {src} "
+        f"WHERE ts_source < TIMESTAMP '{holdout}' AND ts_source != date_trunc('day', ts_source)"
+    ).df()
+    prices = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
+    prices = guard.truncate(prices)
+    out = settings.paths.results / "tz_audit"
+    out.mkdir(parents=True, exist_ok=True)
+    precision.to_csv(out / "time_precision.csv", index=False)
+    hour_histogram(timed, by="source_file").to_csv(out / "hour_histogram.csv")
+    by_pub = hour_histogram(timed)
+    by_pub[by_pub.sum().nlargest(30).index].to_csv(out / "hour_histogram_by_publisher.csv")
+    result = reaction_test(
+        timed,
+        prices,
+        tzs,
+        cutoff=settings.news.cutoff,
+        market_tz=settings.news.market_tz,
+    )
+    result.to_csv(out / "reaction_test.csv", index=False)
+    typer.echo(precision.to_string(index=False))
+    typer.echo(f"rows with a time component (pre-holdout): {len(timed)}")
+    typer.echo(result.to_string(index=False))
+
+
+@data_app.command("unmatched-tickers")
+def data_unmatched_tickers() -> None:
+    """List S&P 500 members (2009-2023) missing from prices or news; write results/*.csv."""
+    import duckdb
+    import pandas as pd
+
+    from nsa.config import load_settings
+    from nsa.data.download import SP500_FILENAME
+    from nsa.data.universe import (
+        DEFAULT_TICKER_MAP,
+        TickerMap,
+        load_constituents,
+        unmatched_tickers,
+    )
+
+    settings = load_settings()
+    sp500 = settings.paths.raw / "sp500" / SP500_FILENAME
+    prices_dir = settings.paths.processed / "prices"
+    news_glob = (settings.paths.processed / "news" / "**" / "*.parquet").as_posix()
+    if not sp500.is_file():
+        raise typer.BadParameter(f"missing constituents file: {sp500}")
+    stems = {p.stem for p in prices_dir.glob("*.parquet")}
+    if not stems:
+        raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
+    # Coverage counts only (rows per ticker); no returns are read.
+    counts = (
+        duckdb.connect()
+        .sql(
+            "SELECT ticker_raw, CAST(ts_source AS DATE) AS date, count(*) AS n "
+            f"FROM read_parquet('{news_glob}', hive_partitioning=true) GROUP BY 1, 2"
+        )
+        .df()
+    )
+    if counts.empty:
+        raise typer.BadParameter("no ingested news; run ingest-news first")
+    result = unmatched_tickers(
+        load_constituents(sp500),
+        stems,
+        counts,
+        ticker_map=TickerMap.from_yaml(DEFAULT_TICKER_MAP),
+        start=pd.Timestamp("2009-01-01").date(),
+        end=settings.dates.data_end,
+    )
+    out = settings.paths.results / "unmatched_tickers.csv"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    result.to_csv(out, index=False)
+    typer.echo(f"unmatched={len(result)} wrote {out}")
+
+
+@data_app.command("ingest-factors")
+def data_ingest_factors() -> None:
+    """Parse Fama-French daily factors + momentum into data/processed/factors_daily.parquet."""
+    from nsa.config import load_settings
+    from nsa.data.factors import load_ff_daily
+
+    settings = load_settings()
+    ff = settings.paths.raw / "ff"
+    factors = ff / "F-F_Research_Data_Factors_daily_CSV.zip"
+    mom = ff / "F-F_Momentum_Factor_daily_CSV.zip"
+    missing = [p for p in (factors, mom) if not p.is_file()]
+    if missing:
+        raise typer.BadParameter(f"missing input files: {', '.join(map(str, missing))}")
+    df = load_ff_daily(factors, mom)
+    out = settings.paths.processed / "factors_daily.parquet"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    df.to_parquet(out)
+    typer.echo(
+        f"rows={len(df)} range={df.index.min().date()}..{df.index.max().date()} "
+        f"dropped_factors_only={df.attrs['dropped_factors_only']} "
+        f"dropped_mom_only={df.attrs['dropped_mom_only']} wrote {out}"
+    )
+
+
+@data_app.command("build-panel")
+def data_build_panel() -> None:
+    """Build the daily news panel, member coverage and the go/no-go gate (news counts only)."""
+    import pandas as pd
+
+    from nsa.config import config_hash, load_settings
+    from nsa.data.coverage import (
+        build_news_daily,
+        coverage_by_year,
+        coverage_table,
+        evaluate_gate,
+        holdout_coverage,
+        panel_sessions,
+    )
+    from nsa.data.download import SP500_FILENAME
+    from nsa.data.universe import TickerMap, load_constituents
+
+    settings = load_settings()
+    sp500 = settings.paths.raw / "sp500" / SP500_FILENAME
+    news_dir = settings.paths.processed / "news"
+    if not sp500.is_file():
+        raise typer.BadParameter(f"missing constituents file: {sp500}")
+    if not any(news_dir.glob("**/*.parquet")):
+        raise typer.BadParameter(f"no ingested news in {news_dir}; run ingest-news first")
+    tmap = TickerMap.from_yaml(settings.paths.root / "configs" / "ticker_map.yaml")
+    constituents = load_constituents(sp500)
+    dates = settings.dates
+    sessions = panel_sessions(dates.dev_start, dates.data_end)
+    # No prices or returns are read anywhere in this command: coverage is news counts only.
+    news_daily = build_news_daily(
+        (news_dir / "**" / "*.parquet").as_posix(),
+        sessions,
+        settings,
+        constituents=constituents,
+        ticker_map=tmap,
+    )
+    report = {**news_daily.attrs["report"], "config_hash": config_hash(settings)}
+    nd_path = settings.paths.processed / "news_daily.parquet"
+    news_daily.attrs = {}
+    news_daily.to_parquet(nd_path, index=False)
+
+    study = sessions[sessions >= pd.Timestamp(dates.dev_start)]
+    cov = coverage_table(news_daily, constituents, study, dates.holdout_start, ticker_map=tmap)
+    hold = holdout_coverage(news_daily, constituents, study, dates.holdout_start, ticker_map=tmap)
+    by_year = coverage_by_year(news_daily, constituents, study, ticker_map=tmap)
+    thresholds = {"min_names": 100, "min_frac": 0.30, "min_holdout_months": 18}
+    gate = evaluate_gate(cov, hold, **thresholds)
+
+    res = settings.paths.results
+    res.mkdir(parents=True, exist_ok=True)
+    cov.to_parquet(res / "coverage.parquet", index=False)
+    hold.to_csv(res / "holdout_coverage.csv", index=False)
+    by_year.to_csv(res / "coverage_by_year.csv", index=False, float_format="%.4f")
+    gate_out = {**asdict(gate), "thresholds": thresholds, "config_hash": report["config_hash"]}
+    (res / "gate.json").write_text(json.dumps(gate_out, indent=2), encoding="utf-8")
+    (res / "build_panel_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+
+    typer.echo(json.dumps(report, indent=2))
+    typer.echo(by_year.to_string(index=False))
+    typer.echo(f"wrote {nd_path} rows={len(news_daily)}")
+    typer.echo(
+        f"GATE: {'PASS' if gate.passed else 'FAIL'} n_eligible={gate.n_eligible} "
+        f"holdout_months_covered={gate.holdout_months_covered}/{len(hold)}"
+    )
+    for reason in gate.reasons:
+        typer.echo(f"  - {reason}")
+
+
+@report_app.command("data-audit")
+def report_data_audit(
+    skip_collect: Annotated[
+        bool,
+        typer.Option(help="Reuse the summaries already in results/ (no processed-data reads)."),
+    ] = False,
+) -> None:
+    """Write reports/data_audit.md and its figures from results/ (news counts only)."""
+    import subprocess
+
+    from nsa.config import config_hash, load_settings
+    from nsa.reporting.data_audit import collect_audit_inputs, render_data_audit
+
+    settings = load_settings()
+    paths = settings.paths
+    if not skip_collect:
+        collect_audit_inputs(
+            paths.processed / "news",
+            paths.processed / "prices",
+            paths.processed / "factors_daily.parquet",
+            paths.results,
+            holdout_start=settings.dates.holdout_start,
+        )
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=paths.root,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = "unknown"
+    out_md = paths.reports / "data_audit.md"
+    render_data_audit(
+        paths.results,
+        out_md,
+        paths.reports / "figures" / "data_audit",
+        manifest_path=paths.raw / "MANIFEST.json",
+        config_hash=config_hash(settings),
+        git_commit=commit,
+        dev_start=settings.dates.dev_start,
+        holdout_start=settings.dates.holdout_start,
+        data_end=settings.dates.data_end,
+    )
+    typer.echo(f"wrote {out_md}")
