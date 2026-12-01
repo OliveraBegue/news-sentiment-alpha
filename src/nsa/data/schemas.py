@@ -23,7 +23,7 @@ PriceSchema = pa.DataFrameSchema(
     {
         "date": pa.Column("datetime64[ns]", nullable=False),
         "ticker_raw": pa.Column(str, nullable=False),
-        "open": _PRICE,
+        "open": pa.Column(float, pa.Check.gt(0), nullable=True),  # NaN where open was <= 0
         "high": _PRICE,
         "low": _PRICE,
         "close": _PRICE,

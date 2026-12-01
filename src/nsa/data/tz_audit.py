@@ -13,7 +13,7 @@ import numpy as np
 import pandas as pd
 
 from nsa.data.calendar import assign_session, trading_sessions
-from nsa.data.prices import daily_returns
+from nsa.data.prices import daily_returns, sessions_covering
 from nsa.data.universe import DEFAULT_TICKER_MAP, TickerMap
 
 DEFAULT_PATTERN = r"shares are trading (higher|lower)"
@@ -123,7 +123,7 @@ def reaction_test(
     ``hit_rate_prev`` the same for the previous session.
     """
     tmap = ticker_map or TickerMap.from_yaml(DEFAULT_TICKER_MAP)
-    rets = daily_returns(prices)[["ticker_raw", "date", "ret_cc"]].copy()
+    rets = daily_returns(prices, sessions_covering(prices))[["ticker_raw", "date", "ret_cc"]].copy()
     rets["ticker_raw"] = tmap.canonical_series(rets["ticker_raw"])
     rets = rets.drop_duplicates(["ticker_raw", "date"])
     cand = news[_has_time(news["ts_source"])].copy()

@@ -23,7 +23,7 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from nsa.config import Settings
-from nsa.data.prices import daily_returns
+from nsa.data.prices import daily_returns, sessions_covering
 from nsa.data.schemas import PriceSchema
 from nsa.data.universe import TickerMap
 from nsa.validation.holdout import HoldoutGuard
@@ -130,9 +130,13 @@ def load_returns(
     *,
     truncate: bool = False,
 ) -> pd.DataFrame:
-    """``daily_returns`` over :func:`load_prices` (same guard semantics), with ``ticker`` first."""
+    """``daily_returns`` over :func:`load_prices` (same guard semantics), with ``ticker`` first.
+
+    Sessions come from the NYSE calendar over the loaded date range, so gaps are measured only
+    within the data actually loaded (never beyond the holdout cut).
+    """
     prices = load_prices(tickers, settings, guard, truncate=truncate)
-    rets = daily_returns(prices)
+    rets = daily_returns(prices, sessions_covering(prices))
     canon = prices.drop_duplicates("ticker_raw").set_index("ticker_raw")["ticker"]
     rets.insert(0, "ticker", rets["ticker_raw"].map(canon))
     return rets

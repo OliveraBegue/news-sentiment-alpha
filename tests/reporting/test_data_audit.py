@@ -46,6 +46,7 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
                 "tickers_empty": ["ZZZW"],
                 "rows_read": 1000,
                 "rows_rejected_nonpositive": 30,
+                "rows_open_set_nan": 7,
                 "rows_rejected_duplicate_date": 0,
                 "rows_rejected_nan": 1,
                 "rows_written": 969,
@@ -120,11 +121,11 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
         res / "price_rejects.csv",
         pd.DataFrame(
             {
-                "ticker_raw": ["OLD", "XYZ", "NN"],
-                "year": [1999, 2012, 2012],
-                "reason": ["nonpositive", "nonpositive", "nan"],
-                "n_rows": [25, 5, 1],
-                "n_open_le0": [25, 4, 0],
+                "ticker_raw": ["OLD", "XYZ", "NN", "XYZ"],
+                "year": [1999, 2012, 2012, 2013],
+                "reason": ["nonpositive", "nonpositive", "nan", "open_set_nan"],
+                "n_rows": [25, 5, 1, 7],
+                "n_open_le0": [25, 4, 0, 7],
             }
         ),
     )

@@ -343,3 +343,45 @@ def test_scan_flags_reads_but_not_writes(tmp_path):
     (pkg / "doc.py").write_text("# mentions read_parquet( in a comment only\n")
     hits = parquet_read_violations(pkg, {"data/loaders.py"})
     assert [h.split(":")[0] for h in hits] == ["r1.py", "r2.py", "r3.py"]
+
+
+# --------------------------------------------------------------------------- price gaps
+
+
+def test_load_returns_flags_gaps(settings, guard):
+    # 2021-12-29 (a session) is missing for "aaa".
+    _write_prices(settings, {"aaa": ["2021-12-27", "2021-12-28", "2021-12-30", "2021-12-31"]})
+    out = load_returns(None, settings, guard, truncate=True)
+    assert out["gap_sessions"].tolist() == [0, 0, 1, 0]
+    assert out["ret_cc_valid"].tolist() == [False, True, False, True]
+    assert out["on_session"].all()
+
+
+def test_price_gaps_command_writes_artifact(tmp_path, monkeypatch):
+    root = _cli_repo(tmp_path, monkeypatch)
+    (root / "results").mkdir()
+    pd.DataFrame(
+        {"ticker": ["AAA", "BBB", "CCC"], "has_price_file": [True, True, False]}
+    ).to_parquet(root / "results" / "coverage.parquet")
+    p = root / "data" / "processed" / "prices" / "BBB.parquet"
+    df = pd.read_parquet(p)
+    df = df.drop(index=1)  # miss 2021-12-29, a session
+    df.loc[0, "open"] = np.nan
+    df.to_parquet(p, index=False)
+    result = CliRunner().invoke(app, ["data", "price-gaps"])
+    assert result.exit_code == 0, result.output
+    out = pd.read_csv(root / "results" / "price_gaps_members.csv").set_index("ticker")
+    assert list(out.index) == ["AAA", "BBB"]  # CCC has no price file; holdout row excluded
+    assert out.loc["BBB", ["n_rows", "n_open_nan", "n_gaps", "max_gap_sessions"]].tolist() == [
+        3,
+        1,
+        1,
+        1,
+    ]
+    assert out.loc["AAA", ["n_rows", "n_open_nan", "n_gaps", "max_gap_sessions"]].tolist() == [
+        4,
+        0,
+        0,
+        0,
+    ]
+    assert (root / "results" / "price_gaps_members.csv.meta.json").is_file()

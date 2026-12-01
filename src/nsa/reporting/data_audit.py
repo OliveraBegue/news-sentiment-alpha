@@ -688,38 +688,49 @@ def render_data_audit(
         f"`nsa data ingest-prices` reads {_n(prices['files_read'])} per-ticker CSVs from the "
         f"FNSPID price ZIP and writes {_n(prices['tickers_written'])} tickers, "
         f"{_n(prices['rows_written'])} daily rows ({_n(prices['rows_read'])} read; "
-        f"{_n(prices['rows_rejected_nonpositive'])} rejected for a non-positive price, "
+        f"{_n(prices['rows_rejected_nonpositive'])} dropped for a non-positive close, high, low "
+        f"or adjusted close, "
         f"{_n(prices['rows_rejected_nan'])} for missing values, "
-        f"{_n(prices['rows_rejected_duplicate_date'])} for duplicate dates). "
+        f"{_n(prices['rows_rejected_duplicate_date'])} for duplicate dates; a further "
+        f"{_n(prices['rows_open_set_nan'])} rows with a non-positive open were kept with the "
+        "open set to missing). "
         f"{len(prices['tickers_empty'])} tickers had no valid row "
         f"({', '.join(prices['tickers_empty'])}); {_n(prices['files_skipped'])} files were "
         "unreadable."
     )
     w("")
+    kept = rejects[rejects["reason"] == "open_set_nan"]
     tot = int(nonpos["n_rows"].sum())
-    open_share = nonpos["n_open_le0"].sum() / tot
+    pre_2006 = nonpos.loc[nonpos["year"] < 2006, "n_rows"].sum() / tot
     study = nonpos[(nonpos["year"] >= dev_y0) & (nonpos["year"] < hold_y0)]
     study_t = study.groupby("ticker_raw")["n_rows"].sum().sort_values(ascending=False)
-    pre_2006 = nonpos.loc[nonpos["year"] < 2006, "n_rows"].sum() / tot
-    in_members = sorted(set(study_t.index.str.upper()) & set(cov["ticker"]))
+    kept_study = kept[(kept["year"] >= dev_y0) & (kept["year"] < hold_y0)]
+    in_members = sorted(
+        (set(study_t.index.str.upper()) | set(kept_study["ticker_raw"].str.upper()))
+        & set(cov["ticker"])
+    )
     members_s = (
-        "none of them was an S&P 500 member in that window"
+        "none of the affected tickers was an S&P 500 member in that window"
         if not in_members
         else f"S&P 500 members among them: {', '.join(in_members)}"
     )
     w(
-        f"**Non-positive prices.** {_pct(open_share)} of the rows rejected for a non-positive "
-        f"price have an opening price of zero or less; they come from "
-        f"{_n(nonpos['ticker_raw'].nunique())} tickers and {_pct(pre_2006)} are dated before "
-        f"2006. In the development window ({dev_y0}-{hold_y0 - 1}) only "
-        f"{_n(study['n_rows'].sum())} rows were rejected, in {len(study_t)} tickers "
-        f"({', '.join(study_t.index[:2])} account for {_n(study_t.iloc[:2].sum())}, of which "
-        f"{_n(study.loc[study['ticker_raw'].isin(study_t.index[:2]), 'n_open_le0'].sum())} "
-        f"have a non-positive open); {members_s}. Where a row is dropped, the next "
-        "close-to-close return silently spans two or more days. Plan 2 fix: set only `open` to "
-        "missing when it is non-positive and keep the close. Counts per ticker, year and reason "
-        "come from `nsa data price-rejects` (`results/price_rejects.csv`), which rescans the "
-        "price ZIP with the ingestion code."
+        "**Price policy for non-positive values.** A row with a non-positive close, high, low or "
+        "adjusted close is dropped and counted; a row whose only defect is a non-positive open "
+        "is kept with the open set to missing (its intraday and overnight returns are then "
+        "missing, its close-to-close return is unaffected). Nothing is interpolated. "
+        f"{_n(tot)} rows were dropped, from {_n(nonpos['ticker_raw'].nunique())} tickers "
+        f"({_pct(pre_2006)} dated before 2006); {_n(kept['n_rows'].sum())} rows were kept with a "
+        f"missing open, from {_n(kept['ticker_raw'].nunique())} tickers. In the development "
+        f"window ({dev_y0}-{hold_y0 - 1}) {_n(study['n_rows'].sum())} rows were dropped "
+        f"({len(study_t)} tickers) and {_n(kept_study['n_rows'].sum())} kept with a missing open "
+        f"({kept_study['ticker_raw'].nunique()} tickers); {members_s}. A missing trading day no "
+        "longer hides inside a return: `daily_returns` counts the NYSE sessions missed between "
+        "consecutive rows (`gap_sessions`) and marks the close-to-close return invalid when "
+        "any was missed; per-member counts are in `results/price_gaps_members.csv` "
+        "(`nsa data price-gaps`). Counts per ticker, year and reason come from "
+        "`nsa data price-rejects` (`results/price_rejects.csv`), which rescans the price ZIP "
+        "with the ingestion code."
     )
     w("")
     w(

@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 import numpy as np
 import pandas as pd
 
+from nsa.data.calendar import trading_sessions
 from nsa.data.schemas import PriceSchema
 
 _PRICE_COLS = ["open", "high", "low", "close", "adj_close"]
@@ -30,6 +31,11 @@ class PriceIngestReport:
     unparseable date or duplicate date (detected on parsed dates, before any NaN filter), then
     NaN values, then non-positive price.
 
+    Price policy: a row whose ``close``, ``high``, ``low`` or ``adj_close`` is missing or <= 0 is
+    dropped and counted; a row whose only defect is ``open <= 0`` is KEPT with ``open = NaN`` and
+    counted in ``rows_open_set_nan`` (not a rejection). A missing (already NaN) open is not a
+    defect and is not counted anywhere. No value is interpolated.
+
     rows_written = rows_read - rejected_nan - rejected_duplicate_date - rejected_nonpositive.
     members_ignored counts junk/directory/non-CSV ZIP entries; files_skipped counts CSVs that
     could not be used (listed with a reason in skipped_files); tickers_empty lists tickers with
@@ -42,7 +48,8 @@ class PriceIngestReport:
     skipped_files: list[str] = field(default_factory=list)
     tickers_empty: list[str] = field(default_factory=list)
     rows_read: int = 0
-    rows_rejected_nonpositive: int = 0
+    rows_rejected_nonpositive: int = 0  # close/high/low/adj_close <= 0 (or volume < 0)
+    rows_open_set_nan: int = 0  # kept rows whose open <= 0 was set to NaN
     rows_rejected_duplicate_date: int = 0
     rows_rejected_nan: int = 0
     rows_written: int = 0
@@ -61,13 +68,21 @@ def _is_csv_member(info: zipfile.ZipInfo) -> bool:
     return name.lower().endswith(".csv") and not name.startswith("._")
 
 
+_REQUIRED_COLS = ["high", "low", "close", "adj_close", "volume"]  # a NaN here rejects the row
+_STRICT_PRICE_COLS = ["high", "low", "close", "adj_close"]  # <= 0 here rejects the row
+
+
 def _classify_rows(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
-    """Parse one ticker's raw CSV frame and give each row its rejection reason (or NA).
+    """Parse one ticker's raw CSV frame and give each row its disposition (or NA = kept as is).
 
     Each rejected row gets exactly one reason, in this order: ``duplicate_date`` (detected on
     parsed dates before the NaN filter: a duplicated date is ambiguous, so every one of its rows
-    is dropped even if only one has valid values), then ``nan`` (unparseable or missing value),
-    then ``nonpositive`` (a non-positive price or negative volume).
+    is dropped even if only one has valid values), then ``nan`` (unparseable date, or a missing
+    close/high/low/adj_close/volume; a missing ``open`` does NOT reject the row), then
+    ``nonpositive`` (close/high/low/adj_close <= 0 or volume < 0). A row that survives all of
+    these but has ``open <= 0`` gets the non-rejecting tag ``open_set_nan``: it is kept and
+    :func:`_clean_one` sets its open to NaN. The returned frame holds the parsed values as read
+    (open not yet blanked), so ``open <= 0`` stays visible for rejected rows too.
     """
     df = pd.DataFrame({"date": pd.to_datetime(raw["date"], errors="coerce", format="%Y-%m-%d")})
     for col in [*_PRICE_COLS, "volume"]:
@@ -75,10 +90,11 @@ def _classify_rows(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.Series]:
     reason = pd.Series(pd.NA, index=df.index, dtype="object")
     dup_mask = df["date"].notna() & df.duplicated("date", keep=False)
     reason[dup_mask] = "duplicate_date"
-    nan_mask = reason.isna() & df.isna().any(axis=1)
+    nan_mask = reason.isna() & df[["date", *_REQUIRED_COLS]].isna().any(axis=1)
     reason[nan_mask] = "nan"
-    bad = reason.isna() & ((df[_PRICE_COLS] <= 0).any(axis=1) | (df["volume"] < 0))
+    bad = reason.isna() & ((df[_STRICT_PRICE_COLS] <= 0).any(axis=1) | (df["volume"] < 0))
     reason[bad] = "nonpositive"
+    reason[reason.isna() & (df["open"] <= 0)] = "open_set_nan"
     return df, reason
 
 
@@ -89,7 +105,10 @@ def _clean_one(raw: pd.DataFrame, ticker: str, report: PriceIngestReport) -> pd.
     report.rows_rejected_duplicate_date += int((reason == "duplicate_date").sum())
     report.rows_rejected_nan += int((reason == "nan").sum())
     report.rows_rejected_nonpositive += int((reason == "nonpositive").sum())
-    df = df[reason.isna()]
+    open_fix = reason == "open_set_nan"
+    report.rows_open_set_nan += int(open_fix.sum())
+    df.loc[open_fix, "open"] = np.nan
+    df = df[reason.isna() | open_fix]
     df = df.sort_values("date").reset_index(drop=True)
     df.insert(1, "ticker_raw", ticker)
     df["date"] = df["date"].astype("datetime64[ns]")
@@ -154,9 +173,11 @@ def price_rejects(zip_path: Path) -> pd.DataFrame:
     """Rows rejected by price ingestion, counted per ticker, calendar year and reason.
 
     Uses the same reader and the same rejection rules as :func:`ingest_fnspid_prices`, so the
-    totals per reason equal the ingestion report. Columns: ``ticker_raw, year, reason, n_rows,
-    n_open_le0`` (rows among them whose open is <= 0). ``year`` is missing when the date did not
-    parse. Read-only: nothing is written.
+    totals per reason equal the ingestion report. ``reason`` is ``duplicate_date``, ``nan`` or
+    ``nonpositive`` (dropped rows) or ``open_set_nan`` (rows KEPT with open set to NaN, listed
+    so the policy action is visible). Columns: ``ticker_raw, year, reason, n_rows, n_open_le0``
+    (rows among them whose open is <= 0). ``year`` is missing when the date did not parse.
+    Read-only: nothing is written.
     """
     frames = []
     for _, ticker, raw, _problem in _iter_price_csvs(zip_path):
@@ -232,21 +253,93 @@ def fetch_yfinance(tickers: list[str], start: date, end: date) -> pd.DataFrame:
     return out
 
 
-def daily_returns(prices: pd.DataFrame) -> pd.DataFrame:
+def sessions_covering(prices: pd.DataFrame, margin_days: int = 14) -> pd.DatetimeIndex:
+    """NYSE sessions spanning the dates of ``prices`` (plus a margin), for :func:`daily_returns`."""
+    if prices.empty:
+        return pd.DatetimeIndex([], dtype="datetime64[ns]")
+    margin = timedelta(days=margin_days)
+    lo, hi = prices["date"].min(), prices["date"].max()
+    return trading_sessions((lo - margin).date(), (hi + margin).date())
+
+
+def daily_returns(prices: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataFrame:
     """Per-ticker log returns that only use the current and previous rows.
 
     ret_cc: log(adj_close_t / adj_close_{t-1}); ret_oc: log(close_t / open_t), intraday;
     ret_co: log(open_t / close_{t-1}), overnight. Open and close are rescaled by
-    adj_close / close so splits and dividends do not distort ret_co. First row per ticker is NaN.
+    adj_close / close so splits and dividends do not distort ret_co. ret_oc and ret_co are NaN
+    when the open is missing. First row per ticker is NaN.
+
+    Gaps are never filled. ``gap_sessions`` is the number of NYSE sessions (from ``sessions``)
+    strictly between the previous row's date and this row's date, per ticker (0 on the first
+    row). ``ret_cc`` is still computed across a gap, but ``ret_cc_valid`` is False when
+    ``gap_sessions > 0``, when either adj_close is missing, and on the first row. ``on_session``
+    is False for rows dated on a non-session day (kept, not dropped). Weekends and holidays are
+    not gaps because they are not sessions.
+
+    ``sessions`` must cover every date in ``prices`` (:func:`sessions_covering` builds one);
+    otherwise ``ValueError``. Raises ``ValueError`` on a duplicate (ticker_raw, date). The output
+    has the input's index and row order.
     """
-    df = prices.sort_values(["ticker_raw", "date"]).reset_index(drop=True)
+    if prices.duplicated(["ticker_raw", "date"]).any():
+        raise ValueError("duplicate (ticker_raw, date) rows in prices")
+    sess = pd.DatetimeIndex(sessions).sort_values()
+    if len(prices) and (
+        len(sess) == 0 or prices["date"].min() < sess[0] or prices["date"].max() > sess[-1]
+    ):
+        raise ValueError("sessions do not cover the date range of prices")
+    df = prices.reset_index(drop=True)
+    df = df.loc[df.sort_values(["ticker_raw", "date"]).index]
     adj_open = df["open"] * (df["adj_close"] / df["close"])
-    prev_adj_close = df.groupby("ticker_raw")["adj_close"].shift(1)
+    grouped = df.groupby("ticker_raw")
+    prev_adj_close = grouped["adj_close"].shift(1)
+    prev_date = grouped["date"].shift(1)
+    first = prev_date.isna()
+    between = sess.searchsorted(df["date"], side="left") - sess.searchsorted(
+        prev_date.fillna(df["date"]), side="right"
+    )
     out = df[["ticker_raw", "date"]].copy()
     out["ret_cc"] = np.log(df["adj_close"] / prev_adj_close)
     out["ret_oc"] = np.log(df["adj_close"] / adj_open)
     out["ret_co"] = np.log(adj_open / prev_adj_close)
+    out["gap_sessions"] = np.where(first, 0, np.maximum(between, 0)).astype("int64")
+    out["ret_cc_valid"] = (out["gap_sessions"] == 0) & out["ret_cc"].notna() & ~first
+    out["on_session"] = df["date"].isin(sess)
+    out = out.sort_index()  # back to input order (df had a fresh 0..n-1 index)
+    out.index = prices.index
     return out
+
+
+def gap_summary(
+    prices: pd.DataFrame, sessions: pd.DatetimeIndex, start: date, end: date
+) -> pd.DataFrame:
+    """Per-ticker count of missing opens and missed sessions for rows dated in ``[start, end]``.
+
+    Returns are computed over all of ``prices`` first, so the first window row's gap is measured
+    against the row before the window. Columns: ``ticker, n_rows, n_open_nan, n_gaps`` (rows
+    with ``gap_sessions > 0``), ``max_gap_sessions``, ``n_off_session`` (rows on a non-session
+    day). ``prices`` needs a canonical ``ticker`` column (as :func:`nsa.data.loaders.load_prices`
+    returns).
+    """
+    rets = daily_returns(prices, sessions)
+    inside = (prices["date"] >= pd.Timestamp(start)) & (prices["date"] <= pd.Timestamp(end))
+    w = pd.DataFrame(
+        {
+            "ticker": prices["ticker"],
+            "open_nan": prices["open"].isna(),
+            "gap": rets["gap_sessions"] > 0,
+            "gap_sessions": rets["gap_sessions"],
+            "off": ~rets["on_session"],
+        }
+    )[inside]
+    out = w.groupby("ticker").agg(
+        n_rows=("gap", "size"),
+        n_open_nan=("open_nan", "sum"),
+        n_gaps=("gap", "sum"),
+        max_gap_sessions=("gap_sessions", "max"),
+        n_off_session=("off", "sum"),
+    )
+    return out.astype("int64").reset_index()
 
 
 def compare_sources(a: pd.DataFrame, b: pd.DataFrame) -> pd.DataFrame:
@@ -255,8 +348,8 @@ def compare_sources(a: pd.DataFrame, b: pd.DataFrame) -> pd.DataFrame:
     Returns are computed within each source first, then compared on common dates where both are
     defined. ``n_overlap`` counts common dates; correlation and differences use days with returns.
     """
-    ra = daily_returns(a)[["ticker_raw", "date", "ret_cc"]]
-    rb = daily_returns(b)[["ticker_raw", "date", "ret_cc"]]
+    ra = daily_returns(a, sessions_covering(a))[["ticker_raw", "date", "ret_cc"]]
+    rb = daily_returns(b, sessions_covering(b))[["ticker_raw", "date", "ret_cc"]]
     m = ra.merge(rb, on=["ticker_raw", "date"], suffixes=("_a", "_b"))
     rows = []
     for ticker, g in m.groupby("ticker_raw"):

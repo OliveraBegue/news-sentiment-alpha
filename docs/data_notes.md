@@ -25,13 +25,25 @@ Inspected remotely at the pinned revision `bf9189c41527198897d1af3e17b1a0095279f
   each row under one reason in the order the code applies them: duplicate date (detected on
   parsed dates before any NaN filter; ALL rows of an ambiguous duplicated date are dropped),
   then NaN/unparseable value, then non-positive price (or negative volume).
+- Price policy (confirmed 2026-12-01): `open <= 0` keeps the day with `open = NaN`
+  (`rows_open_set_nan`; `ret_oc`/`ret_co` are then NaN, `ret_cc` is unaffected);
+  `close/high/low/adj_close <= 0` drops that ticker-day (`rows_rejected_nonpositive`). Only a
+  missing close/high/low/adj_close/volume/date counts as a "NaN" reject: a missing open does not.
+  Nothing is interpolated. `nsa data price-rejects` reports the same categories (plus the
+  non-rejecting `open_set_nan` rows).
 
 ### Returns
 
 `daily_returns` computes per ticker: `ret_cc = log(adj_close_t / adj_close_{t-1})`;
 `ret_oc` and `ret_co` use open/close rescaled by `adj_close / close`, so splits do not create
-spurious overnight returns. The first row per ticker is NaN. Gaps in dates are not filled: a
-return after a missing day spans the gap.
+spurious overnight returns. The first row per ticker is NaN. Gaps in dates are not filled:
+`ret_cc` after a missing session still spans the gap, but `gap_sessions` (NYSE sessions strictly
+between the previous row and this one, per ticker) is > 0 there and `ret_cc_valid` is False.
+Weekends and holidays are not gaps. Rows on non-session dates are kept and flagged
+(`on_session = False`). `daily_returns(prices, sessions)` raises on duplicate `(ticker, date)`
+and keeps the input index. `ret_co` (overnight) also spans a gap; only `ret_cc_valid` is
+provided. Per-member gap counts for the study window: `nsa data price-gaps`
+(`results/price_gaps_members.csv`).
 
 ### Cross-source check (`nsa data crosscheck-prices`, `nsa data crosscheck-members`)
 

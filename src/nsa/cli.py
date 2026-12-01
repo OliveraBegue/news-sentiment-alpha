@@ -261,6 +261,36 @@ def data_price_rejects() -> None:
     typer.echo(f"wrote {out}")
 
 
+@data_app.command("price-gaps")
+def data_price_gaps(ctx: typer.Context) -> None:
+    """Missing opens and missed NYSE sessions per S&P 500 member over the study window
+    (dev_start .. holdout_start - 1); writes results/price_gaps_members.csv."""
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from nsa.artifacts import write_artifact
+    from nsa.config import load_settings
+    from nsa.data.loaders import load_prices
+    from nsa.data.prices import gap_summary, sessions_covering
+
+    settings = load_settings()
+    cov = pd.read_parquet(settings.paths.results / "coverage.parquet")  # loader-exempt: results/
+    members = sorted(cov.loc[cov["has_price_file"], "ticker"])
+    guard = _holdout_guard(ctx, settings)
+    prices = load_prices(members, settings, guard, truncate=True)
+    end = settings.dates.holdout_start - timedelta(days=1)
+    out = gap_summary(prices, sessions_covering(prices), settings.dates.dev_start, end)
+    path = write_artifact(out, settings.paths.results / "price_gaps_members.csv", settings)
+    typer.echo(
+        f"members with prices={len(members)} with study-window rows={len(out)} "
+        f"rows={int(out['n_rows'].sum())} open_nan={int(out['n_open_nan'].sum())} "
+        f"gaps={int(out['n_gaps'].sum())} max_gap={int(out['max_gap_sessions'].max())} "
+        f"off_session_rows={int(out['n_off_session'].sum())}"
+    )
+    typer.echo(f"wrote {path}")
+
+
 @data_app.command("tz-audit")
 def data_tz_audit(
     ctx: typer.Context,

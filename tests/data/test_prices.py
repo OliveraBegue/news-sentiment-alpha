@@ -6,6 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from nsa.data.calendar import trading_sessions
 from nsa.data.prices import (
     PriceIngestReport,
     compare_sources,
@@ -16,6 +17,7 @@ from nsa.data.prices import (
 from nsa.data.schemas import PriceSchema
 
 FIXTURES = Path(__file__).parent.parent / "fixtures" / "prices_sample"
+SESSIONS = trading_sessions(date(2019, 12, 1), date(2020, 12, 31))
 
 
 @pytest.fixture
@@ -74,8 +76,9 @@ def test_ingest_accounting(price_zip: Path, tmp_path: Path):
     assert r.rows_read == 5 + 5 + 3 + 4 + 2
     assert r.rows_rejected_nan == 1  # NANR empty close
     assert r.rows_rejected_duplicate_date == 2  # both 2020-01-03 rows of DUPL
-    assert r.rows_rejected_nonpositive == 2  # BADX open=0 and close=-1
-    assert r.rows_written == r.rows_read - 1 - 2 - 2
+    assert r.rows_rejected_nonpositive == 1  # BADX close=-1 (its open=0 row is kept)
+    assert r.rows_open_set_nan == 1  # BADX open=0, other prices valid
+    assert r.rows_written == r.rows_read - 1 - 2 - 1
     assert r.rows_written == sum(len(pd.read_parquet(p)) for p in out.glob("*.parquet"))
 
 
@@ -96,8 +99,8 @@ def test_returns_use_only_past_prices():
     base = _frame("AAA", [100.0, 101.0, 102.0, 103.0, 104.0])
     changed = base.copy()
     changed.loc[4, ["open", "high", "low", "close", "adj_close"]] = 500.0  # change t+1
-    r0 = daily_returns(base)
-    r1 = daily_returns(changed)
+    r0 = daily_returns(base, SESSIONS)
+    r1 = daily_returns(changed, SESSIONS)
     cols = ["ret_cc", "ret_oc", "ret_co"]
     pd.testing.assert_frame_equal(r0[cols].iloc[:4], r1[cols].iloc[:4])
     assert r0["ret_cc"].iloc[3] == pytest.approx(np.log(103.0 / 102.0))
@@ -106,7 +109,7 @@ def test_returns_use_only_past_prices():
 def test_returns_first_row_nan_and_per_ticker():
     a = _frame("AAA", [100.0, 110.0])
     b = _frame("BBB", [10.0, 11.0])
-    out = daily_returns(pd.concat([b, a], ignore_index=True))
+    out = daily_returns(pd.concat([b, a], ignore_index=True), SESSIONS)
     firsts = out.groupby("ticker_raw").head(1)
     assert firsts[["ret_cc", "ret_co"]].isna().all().all()
     assert len(out) == 4
@@ -115,7 +118,7 @@ def test_returns_first_row_nan_and_per_ticker():
 
 def test_returns_definitions():
     df = _frame("AAA", [100.0, 104.0], opens=[100.0, 102.0], closes=[100.0, 104.0])
-    r = daily_returns(df)
+    r = daily_returns(df, SESSIONS)
     assert r["ret_oc"].iloc[1] == pytest.approx(np.log(104.0 / 102.0))
     assert r["ret_co"].iloc[1] == pytest.approx(np.log(102.0 / 100.0))
 
@@ -128,7 +131,7 @@ def test_returns_split_adjusted_overnight():
         opens=[100.0, 100.0, 50.0],
         closes=[100.0, 100.0, 51.0],
     )
-    r = daily_returns(df)
+    r = daily_returns(df, SESSIONS)
     assert r["ret_co"].iloc[2] == pytest.approx(0.0)  # not log(50/100)
     assert r["ret_oc"].iloc[2] == pytest.approx(np.log(51.0 / 50.0))
     assert r["ret_cc"].iloc[2] == pytest.approx(np.log(51.0 / 50.0))
@@ -195,7 +198,7 @@ def test_skipped_files_and_empty_tickers_listed(tmp_path: Path):
         tmp_path,
         {
             "full_history/WRNG.csv": "date,px\n2020-01-02,1\n",
-            "full_history/ALLB.csv": _H + "2020-01-02,0,1,1,1,1,1\n",
+            "full_history/ALLB.csv": _H + "2020-01-02,1,1,1,1,0,1\n",
             "full_history/GOOD.csv": _H + "2020-01-02,1,2,1,1.5,1.5,10\n",
         },
     )
@@ -294,7 +297,135 @@ def test_price_rejects_match_ingest_report(price_zip: Path, tmp_path: Path):
         "duplicate_date": report.rows_rejected_duplicate_date,
         "nan": report.rows_rejected_nan,
         "nonpositive": report.rows_rejected_nonpositive,
+        "open_set_nan": report.rows_open_set_nan,
     }
-    badx = rej[(rej["ticker_raw"] == "BADX") & (rej["reason"] == "nonpositive")]
-    assert badx["n_open_le0"].sum() == 1  # open=0 row; the close=-1 row has a positive open
+    badx = rej[rej["ticker_raw"] == "BADX"].set_index("reason")
+    assert badx.loc["open_set_nan", "n_open_le0"] == 1  # kept row: open=0
+    assert badx.loc["nonpositive", "n_open_le0"] == 0  # the close=-1 row has a positive open
     assert list(rej.columns) == ["ticker_raw", "year", "reason", "n_rows", "n_open_le0"]
+
+
+# --------------------------------------------------------------------------- price policy
+
+
+def _one_csv_zip(tmp_path: Path, name: str, rows: list[str]) -> Path:
+    out = tmp_path / "p.zip"
+    header = "date,open,high,low,close,adj close,volume" + chr(10)
+    with zipfile.ZipFile(out, "w") as zf:
+        zf.writestr(f"full_history/{name}.csv", header + chr(10).join(rows) + chr(10))
+    return out
+
+
+def test_open_zero_kept_as_nan(price_zip: Path, tmp_path: Path):
+    out = tmp_path / "prices"
+    ingest_fnspid_prices(price_zip, out)
+    badx = pd.read_parquet(out / "BADX.parquet")
+    assert list(badx["date"].dt.strftime("%Y-%m-%d")) == ["2020-01-03", "2020-01-06"]
+    assert np.isnan(badx["open"].iloc[0]) and badx["close"].iloc[0] == 10.5
+    PriceSchema.validate(badx)
+
+
+def test_adj_close_zero_dropped_and_counted(tmp_path: Path):
+    z = _one_csv_zip(
+        tmp_path,
+        "ZZZ",
+        [
+            "2020-01-02,10,11,9,10,10,100",
+            "2020-01-03,10,11,9,10,0,100",  # adj close 0 -> dropped
+            "2020-01-06,10,11,0,10,10,100",  # low 0 -> dropped
+            "2020-01-07,0,11,9,10,10,100",  # open 0 -> kept, open NaN
+        ],
+    )
+    r = ingest_fnspid_prices(z, tmp_path / "prices")
+    assert (r.rows_rejected_nonpositive, r.rows_open_set_nan, r.rows_written) == (2, 1, 2)
+    kept = pd.read_parquet(tmp_path / "prices" / "ZZZ.parquet")
+    assert kept["open"].isna().tolist() == [False, True]
+
+
+def test_missing_open_is_not_a_nan_reject(tmp_path: Path):
+    z = _one_csv_zip(
+        tmp_path,
+        "ZZZ",
+        ["2020-01-02,,11,9,10,10,100", "2020-01-03,10,11,9,,10,100"],  # open empty / close empty
+    )
+    r = ingest_fnspid_prices(z, tmp_path / "prices")
+    assert r.rows_rejected_nan == 1  # only the empty close
+    assert r.rows_open_set_nan == 0  # an already-missing open is not a policy action
+    assert r.rows_written == 1
+    from nsa.data.prices import price_rejects
+
+    assert price_rejects(z).groupby("reason")["n_rows"].sum().to_dict() == {"nan": 1}
+
+
+def test_duplicate_date_precedes_open_policy(tmp_path: Path):
+    z = _one_csv_zip(
+        tmp_path, "ZZZ", ["2020-01-02,0,11,9,10,10,100", "2020-01-02,10,11,9,10,10,100"]
+    )
+    r = ingest_fnspid_prices(z, tmp_path / "prices")
+    assert (r.rows_rejected_duplicate_date, r.rows_open_set_nan, r.rows_written) == (2, 0, 0)
+
+
+def test_gap_flagged():
+    # 2020-01-02 Thu, 01-03 Fri, 01-07 Tue: Monday 01-06 (a session) is missing.
+    df = _frame("AAA", [100.0, 101.0, 103.0])
+    df["date"] = pd.to_datetime(["2020-01-02", "2020-01-03", "2020-01-07"])
+    r = daily_returns(df, SESSIONS)
+    assert r["gap_sessions"].tolist() == [0, 0, 1]
+    assert r["ret_cc_valid"].tolist() == [False, True, False]
+    assert r["ret_cc"].iloc[2] == pytest.approx(np.log(103.0 / 101.0))  # still computed
+
+
+def test_weekend_and_holiday_are_not_gaps():
+    # 2020-01-17 Fri -> 2020-01-21 Tue spans a weekend and MLK day (01-20): no missed session.
+    df = _frame("AAA", [100.0, 101.0])
+    df["date"] = pd.to_datetime(["2020-01-17", "2020-01-21"])
+    r = daily_returns(df, SESSIONS)
+    assert r["gap_sessions"].tolist() == [0, 0] and r["ret_cc_valid"].tolist() == [False, True]
+
+
+def test_gap_counted_per_ticker():
+    a = _frame("AAA", [100.0, 101.0, 102.0])
+    b = _frame("BBB", [10.0, 11.0, 12.0])
+    b["date"] = pd.to_datetime(["2020-01-02", "2020-01-06", "2020-01-07"])  # misses 01-03
+    r = daily_returns(pd.concat([a, b], ignore_index=True), SESSIONS)
+    assert r["gap_sessions"].tolist() == [0, 0, 0, 0, 1, 0]
+    assert r["ret_cc_valid"].tolist() == [False, True, True, False, False, True]
+
+
+def test_missing_open_gives_nan_intraday_returns():
+    df = _frame("AAA", [100.0, 101.0, 102.0])
+    df.loc[1, "open"] = np.nan
+    r = daily_returns(df, SESSIONS)
+    assert np.isnan(r.loc[1, "ret_oc"]) and np.isnan(r.loc[1, "ret_co"])
+    assert r.loc[1, "ret_cc_valid"] and np.isfinite(r.loc[1, "ret_cc"])
+
+
+def test_duplicate_rows_raise():
+    df = _frame("AAA", [100.0, 101.0])
+    with pytest.raises(ValueError, match="duplicate"):
+        daily_returns(pd.concat([df, df.iloc[[1]]], ignore_index=True), SESSIONS)
+
+
+def test_index_preserved():
+    a = _frame("AAA", [100.0, 101.0, 102.0])
+    b = _frame("BBB", [10.0, 11.0, 12.0])
+    df = pd.concat([b, a]).iloc[[4, 1, 5, 0, 3, 2]]  # shuffled; index 0..2 repeated across tickers
+    df.index = [50, 10, 60, 5, 40, 20]
+    r = daily_returns(df, SESSIONS)
+    assert list(r.index) == [50, 10, 60, 5, 40, 20]
+    assert (r["ticker_raw"] == df["ticker_raw"]).all() and (r["date"] == df["date"]).all()
+    by_date = r[r["ticker_raw"] == "AAA"].sort_values("date")
+    assert by_date["ret_cc"].iloc[1] == pytest.approx(np.log(101 / 100))
+
+
+def test_non_session_dates_reported():
+    df = _frame("AAA", [100.0, 101.0])
+    df["date"] = pd.to_datetime(["2020-01-03", "2020-01-04"])  # Saturday
+    r = daily_returns(df, SESSIONS)
+    assert r["on_session"].tolist() == [True, False] and len(r) == 2
+
+
+def test_dates_outside_sessions_raise():
+    df = _frame("AAA", [100.0, 101.0])
+    with pytest.raises(ValueError, match="sessions"):
+        daily_returns(df, trading_sessions(date(2020, 1, 3), date(2020, 1, 31)))
