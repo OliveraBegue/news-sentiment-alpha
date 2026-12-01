@@ -41,7 +41,7 @@ SECTION_TITLES = [
 ]
 
 SOURCE_LABELS = {
-    "All_external.csv": "All_external.csv (Seeking Alpha, Zacks, Benzinga, ...)",
+    "All_external.csv": "All_external.csv (has a publisher field)",
     "nasdaq_exteral_data.csv": "nasdaq_exteral_data.csv (no publisher field)",
 }
 SOURCE_ORDER = ["All_external.csv", "nasdaq_exteral_data.csv"]
@@ -533,11 +533,13 @@ def render_data_audit(
     )
     w("")
     w(
-        "**Templated headlines.** Rows per distinct headline in the Nasdaq file are "
+        "**Repeated headlines.** Rows per distinct headline in the Nasdaq file are "
         f"{nasdaq_dev.min():.1f}-{nasdaq_dev.max():.1f} in the development years but "
-        f"**{ratio_last:.1f} in {end_y}**: the same templated headline (typically a Zacks "
-        "screen listing several stocks) is attached to many tickers. These rows carry no "
-        "stock-specific information and must be filtered before sentiment is scored."
+        f"**{ratio_last:.1f} in {end_y}**: in that year the same headline text appears in many "
+        "more rows (after exact duplicates were removed), i.e. it is attached to several "
+        "tickers or dates. A headline shared by many stocks is unlikely to be about any one of "
+        "them, so repeated headlines must be identified and filtered before sentiment is scored "
+        "(their content has not been inspected yet)."
     )
     w("")
     tbl = ratio[(ratio["year"] >= dev_y0 - 1) & (ratio["year"] <= end_y)].copy()
@@ -772,7 +774,7 @@ def render_data_audit(
     w(f"![News rows per year by source]({rel['by_year']})")
     w("")
     w(
-        f"`All_external.csv` (named publishers: Seeking Alpha, Zacks, Benzinga, ...) ends on "
+        f"`All_external.csv` (which has a publisher field) ends on "
         f"{ae_last}. From then on, including the whole holdout, all news comes from "
         "`nasdaq_exteral_data.csv`, which has no publisher field. A signal tuned on the "
         "development period is therefore tested on a different news source."
@@ -920,7 +922,7 @@ def render_data_audit(
     w(
         "- **Source shift.** Development news is mostly `All_external.csv`; holdout news is "
         "100% `nasdaq_exteral_data.csv`, which has no publisher field and, in 2023, many "
-        "templated multi-ticker headlines."
+        "headlines attached to many tickers at once."
     )
     w(
         f"- **Mega-caps under-represented** ({', '.join(MEGA_CAPS)} have almost no "
@@ -958,7 +960,7 @@ def render_data_audit(
         f"number of member days** (e.g. 250 leaves {n_elig_ok} names)."
     )
     w(
-        "- **Filter templated multi-ticker headlines** (the same headline on many tickers) "
+        "- **Filter multi-ticker headlines** (the same headline on many tickers) "
         "before scoring sentiment."
     )
     w("- Run a **split/jump consistency check** against Yahoo on study names before using returns.")

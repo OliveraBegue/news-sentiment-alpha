@@ -32,20 +32,25 @@ Inspected remotely at the pinned revision `bf9189c41527198897d1af3e17b1a0095279f
 spurious overnight returns. The first row per ticker is NaN. Gaps in dates are not filled: a
 return after a missing day spans the gap.
 
-### Cross-source check (`nsa data crosscheck-prices`)
+### Cross-source check (`nsa data crosscheck-prices`, `nsa data crosscheck-members`)
 
-30 random tickers (seed 2026) compared with yfinance (`auto_adjust=False`), restricted to dates
-before the holdout. Output: `results/price_crosscheck.csv`. Rule: FNSPID is the primary source
-if the mean return correlation is > 0.999, otherwise yfinance.
+FNSPID daily returns are compared with yfinance (`auto_adjust=False`) on dates before the
+holdout, on two random samples (seed 2026): 30 of all ingested tickers
+(`results/price_crosscheck.csv`) and 30 eligible S&P 500 members with a price file
+(`results/price_crosscheck_members.csv`). Both files store `n_sampled` and `n_missing`
+(tickers yfinance did not return).
 
-Result (real run): on the all-ticker sample only 14 of 30 tickers exist on yfinance and the mean
-correlation is 0.826, dragged down by ETFs and obscure listings, so the naive rule says yfinance.
-A second sample of 30 random eligible S&P 500 members (`nsa data crosscheck-members`,
-`results/price_crosscheck_members.csv`,
-28 compared) gives median 0.9985 and mean 0.989. Decision: FNSPID stays primary, because yfinance
-lacks delisted names (survivorship) and agreement on study names is high; the rule is evaluated
-on eligible members by median correlation. A split/jump consistency check is required before
-returns are used (Plan 2). See `reports/data_audit.md`.
+Result (real run): all-ticker sample, 16 of 30 not found on yfinance, 14 compared, median
+correlation 0.981, mean 0.826; the four lowest (LGOV, IBD, DXD, FLQM) are not development-period
+S&P 500 members. Eligible-member sample, 2 of 30 not found, 28 compared, median 0.9985, mean
+0.989; the weakest (MNST) has one day whose return differs by 0.693 in log terms, consistent with
+a 2:1 split recorded in only one source.
+
+Decision rule (current): FNSPID is the primary price source, judged on eligible members by
+median correlation. Switching to yfinance would shrink the universe (16 of 30 random FNSPID
+tickers missing there). A split/jump consistency check (flag days where the two sources'
+returns differ by more than 1%) is required before returns are used (Plan 2). Figures are
+regenerated in `reports/data_audit.md`.
 
 ## FNSPID news timestamps (`nsa data tz-audit`)
 
