@@ -279,7 +279,8 @@ def test_unlock_flag_errors_on_commands_that_read_no_holdout_data(tmp_path, monk
     root = _cli_repo(tmp_path, monkeypatch)
     result = CliRunner().invoke(app, ["--unlock-holdout", "final evaluation run", *command])
     assert result.exit_code == 2, result.output
-    flat = re.sub(r"[─-╿\s]+", " ", result.output)  # strip rich's box and wrapping
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)  # CI renders ANSI colours
+    flat = re.sub(r"[─-╿\s]+", " ", plain)  # strip rich's box and wrapping
     assert "does not read holdout data; --unlock-holdout has no effect" in flat
     assert not (root / "results" / "holdout_log.json").exists()  # nothing logged, nothing ran
 
