@@ -1,0 +1,28 @@
+{
+  "factors": {
+    "columns": [
+      "mkt_rf",
+      "smb",
+      "hml",
+      "rf",
+      "mom"
+    ],
+    "first_date": "1926-11-03",
+    "last_date": "2026-09-30",
+    "n_rows": 26237
+  },
+  "price_files": {
+    "n_files": 7691,
+    "n_lowercase_stems": 259
+  },
+  "news_date_range": {
+    "All_external.csv": {
+      "first": "2009-02-14",
+      "last": "2020-06-11"
+    },
+    "nasdaq_exteral_data.csv": {
+      "first": "2009-04-08",
+      "last": "2024-01-09"
+    }
+  }
+}

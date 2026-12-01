@@ -1,0 +1,16 @@
+{
+  "files_read": 7693,
+  "files_skipped": 0,
+  "members_ignored": 7695,
+  "skipped_files": [],
+  "tickers_empty": [
+    "ESSCW",
+    "CPAAW"
+  ],
+  "rows_read": 29677722,
+  "rows_rejected_nonpositive": 1090104,
+  "rows_rejected_duplicate_date": 0,
+  "rows_rejected_nan": 257,
+  "rows_written": 28587361,
+  "tickers_written": 7691
+}

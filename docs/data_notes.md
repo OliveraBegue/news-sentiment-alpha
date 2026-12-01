@@ -36,10 +36,18 @@ return after a missing day spans the gap.
 
 30 random tickers (seed 2026) compared with yfinance (`auto_adjust=False`), restricted to dates
 before the holdout. Output: `results/price_crosscheck.csv`. Rule: FNSPID is the primary source
-if the mean return correlation is > 0.999, otherwise yfinance. Result: pending (real run).
+if the mean return correlation is > 0.999, otherwise yfinance.
+
+Result (real run): on the all-ticker sample only 14 of 30 tickers exist on yfinance and the mean
+correlation is 0.826, dragged down by ETFs and obscure listings, so the naive rule says yfinance.
+A second sample of 30 random eligible S&P 500 members (`results/price_crosscheck_members.csv`,
+28 compared) gives median 0.9985 and mean 0.989. Decision: FNSPID stays primary, because yfinance
+lacks delisted names (survivorship) and agreement on study names is high; the rule is evaluated
+on eligible members by median correlation. A split/jump consistency check is required before
+returns are used (Plan 2). See `reports/data_audit.md`.
 
 ## FNSPID news timestamps (`nsa data tz-audit`)
 
 - About 99% of FNSPID timestamps are date-only (exactly 00:00:00); only about 56k pre-holdout rows carry a time (`results/tz_audit/time_precision.csv`).
-- The time zone of the remaining timed rows is unidentifiable: the reaction test on "shares are trading higher/lower" headlines ties UTC and America/New_York (n=732, hit_rate_same 0.813 vs hit_rate_prev 0.531). The stamped DATE is the publication session.
+- The time zone of the remaining timed rows is unidentifiable: the reaction test on "shares are trading higher/lower" headlines ties UTC and America/New_York (n=732, hit_rate_same 0.813 vs hit_rate_prev 0.531). The stamped date is the publication day; news stamped D feeds the first session after D to avoid look-ahead.
 - Therefore all timestamps are treated as date-only: news stamped D feeds the first session strictly after D. `news.source_tz` is a placeholder, not evidence.

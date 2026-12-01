@@ -340,3 +340,50 @@ def data_build_panel() -> None:
     )
     for reason in gate.reasons:
         typer.echo(f"  - {reason}")
+
+
+@report_app.command("data-audit")
+def report_data_audit(
+    skip_collect: Annotated[
+        bool,
+        typer.Option(help="Reuse the summaries already in results/ (no processed-data reads)."),
+    ] = False,
+) -> None:
+    """Write reports/data_audit.md and its figures from results/ (news counts only)."""
+    import subprocess
+
+    from nsa.config import config_hash, load_settings
+    from nsa.reporting.data_audit import collect_audit_inputs, render_data_audit
+
+    settings = load_settings()
+    paths = settings.paths
+    if not skip_collect:
+        collect_audit_inputs(
+            paths.processed / "news",
+            paths.processed / "prices",
+            paths.processed / "factors_daily.parquet",
+            paths.results,
+        )
+    try:
+        commit = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=paths.root,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+    except (OSError, subprocess.CalledProcessError):
+        commit = "unknown"
+    out_md = paths.reports / "data_audit.md"
+    render_data_audit(
+        paths.results,
+        out_md,
+        paths.reports / "figures" / "data_audit",
+        manifest_path=paths.raw / "MANIFEST.json",
+        config_hash=config_hash(settings),
+        git_commit=commit,
+        dev_start=settings.dates.dev_start,
+        holdout_start=settings.dates.holdout_start,
+        data_end=settings.dates.data_end,
+    )
+    typer.echo(f"wrote {out_md}")
