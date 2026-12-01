@@ -25,6 +25,7 @@ import pandas as pd
 import yaml
 
 from nsa.data.coverage import holdout_month_min_tickers
+from nsa.data.loaders import factor_calendar, news_query, price_files
 from nsa.data.universe import DEFAULT_TICKER_MAP, TickerMap
 from nsa.reporting.style import REFERENCE, SERIES, save_figure, style_context
 
@@ -100,7 +101,7 @@ def collect_audit_inputs(
     """
     glob = (Path(news_dir) / "**" / "*.parquet").as_posix()
     con = duckdb.connect()
-    src = f"read_parquet('{glob}', hive_partitioning=true)"
+    src = f"({news_query(['ts_source', 'ticker_raw', 'headline_hash', 'source_file'], glob)})"
     by_year = con.sql(
         "SELECT CAST(year(ts_source) AS BIGINT) AS year, source_file, count(*) AS n_rows, "
         "count(DISTINCT headline_hash) AS n_distinct_headlines "
@@ -139,20 +140,21 @@ def collect_audit_inputs(
     )
     mega.to_csv(results_dir / "megacap_news_by_source.csv", index=False)
 
-    stems = sorted(p.stem for p in Path(prices_dir).glob("*.parquet"))
+    stems = sorted(price_files(Path(prices_dir)))
     priced = {tmap.canonical(s, date.min) for s in stems}
-    members = pd.read_parquet(results_dir / "coverage.parquet", columns=["ticker"])
+    cov_path = results_dir / "coverage.parquet"
+    members = pd.read_parquet(cov_path, columns=["ticker"])  # loader-exempt: results/
     avail = members.sort_values("ticker").reset_index(drop=True)
     avail["has_price_file"] = avail["ticker"].isin(priced).astype("int64")
     avail.to_csv(results_dir / "member_price_availability.csv", index=False)
 
-    factors = pd.read_parquet(factors_path)
+    factor_dates, factor_cols = factor_calendar(factors_path)  # dates and names, no values
     info = {
         "factors": {
-            "columns": [str(c) for c in factors.columns],
-            "first_date": factors.index.min().date().isoformat(),
-            "last_date": factors.index.max().date().isoformat(),
-            "n_rows": int(len(factors)),
+            "columns": [str(c) for c in factor_cols],
+            "first_date": factor_dates.min().date().isoformat(),
+            "last_date": factor_dates.max().date().isoformat(),
+            "n_rows": int(len(factor_dates)),
         },
         "price_files": {
             "n_files": len(stems),
@@ -348,7 +350,7 @@ def render_data_audit(
     xc_all = pd.read_csv(res / "price_crosscheck.csv")
     xc_mem = pd.read_csv(res / "price_crosscheck_members.csv")
     unmatched = pd.read_csv(res / "unmatched_tickers.csv")
-    cov = pd.read_parquet(res / "coverage.parquet")
+    cov = pd.read_parquet(res / "coverage.parquet")  # loader-exempt: results/
     by_year_cov = pd.read_csv(res / "coverage_by_year.csv")
     hold = pd.read_csv(res / "holdout_coverage.csv")
     by_year = pd.read_csv(res / "news_by_year_source.csv")

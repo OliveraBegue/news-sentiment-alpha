@@ -17,6 +17,39 @@ app.add_typer(data_app, name="data")
 app.add_typer(report_app, name="report")
 
 
+@app.callback()
+def main(
+    ctx: typer.Context,
+    unlock_holdout: Annotated[
+        str | None,
+        typer.Option(
+            "--unlock-holdout",
+            metavar="REASON",
+            help="Unlock the holdout for this run of a command that reads prices or returns; "
+            "the reason and config hash are appended to results/holdout_log.json.",
+        ),
+    ] = None,
+) -> None:
+    """news-sentiment-alpha research pipeline."""
+    if unlock_holdout is not None and not unlock_holdout.strip():
+        raise typer.BadParameter("a non-empty reason is required", param_hint="--unlock-holdout")
+    ctx.obj = {"unlock_holdout": unlock_holdout}
+
+
+def _holdout_guard(ctx: typer.Context, settings):
+    """Holdout guard for a command that reads prices or returns. It is unlocked (and the unlock
+    logged) only when ``--unlock-holdout REASON`` was given."""
+    from nsa.config import config_hash
+    from nsa.validation.holdout import guard_from_settings
+
+    guard = guard_from_settings(settings)
+    reason = (ctx.obj or {}).get("unlock_holdout")
+    if reason:
+        guard.unlock(reason, config_hash(settings))
+        typer.echo(f"HOLDOUT UNLOCKED: {reason!r} (logged to {guard.log_path})", err=True)
+    return guard
+
+
 @app.command()
 def version() -> None:
     """Print the package version."""
@@ -113,29 +146,35 @@ def data_ingest_prices() -> None:
     typer.echo(json.dumps(asdict(report), indent=2))
 
 
-def _crosscheck(settings, files: dict[str, Path], out_name: str) -> None:
-    """Compare FNSPID with yfinance for ``files`` (ticker -> Parquet) before the holdout.
+def _crosscheck(ctx: typer.Context, settings, stems: dict[str, str], out_name: str) -> None:
+    """Compare FNSPID with yfinance for ``stems`` (ticker label -> price file stem) before the
+    holdout. The label is the symbol sent to yfinance and reported.
 
     Writes ``results/<out_name>`` with one row per compared ticker plus the constant columns
     ``n_sampled`` and ``n_missing`` (tickers yfinance did not return), and exits non-zero when
     nothing could be compared.
     """
-    from datetime import timedelta
+    from datetime import date, timedelta
 
     import pandas as pd
 
-    from nsa.data.prices import compare_sources, fetch_yfinance
-    from nsa.validation.holdout import guard_from_settings
+    from nsa.data import prices
+    from nsa.data.loaders import load_prices, ticker_map
 
-    sample = sorted(files)
+    sample = sorted(stems)
     start = settings.dates.dev_start
     end = settings.dates.holdout_start - timedelta(days=1)
-    fnspid = pd.concat([pd.read_parquet(files[t]).assign(ticker_raw=t) for t in sample])
-    guard = guard_from_settings(settings)
-    fnspid = guard.truncate(fnspid)
+    guard = _holdout_guard(ctx, settings)
+    tmap = ticker_map(settings)
+    label_of = {stem: label for label, stem in stems.items()}
+    wanted = sorted({tmap.canonical(s, date.min) for s in label_of})
+    # Pre-holdout only, whether or not the holdout was unlocked.
+    loaded = load_prices(wanted, settings, guard, truncate=True)
+    fnspid = loaded[loaded["ticker_raw"].isin(label_of)].drop(columns="ticker")
+    fnspid = fnspid.assign(ticker_raw=fnspid["ticker_raw"].map(label_of))
     fnspid = fnspid[fnspid["date"] >= pd.Timestamp(start)]
-    yf_prices = guard.check(fetch_yfinance(sample, start, end))
-    result = compare_sources(fnspid, yf_prices)
+    yf_prices = guard.check(prices.fetch_yfinance(sample, start, end))
+    result = prices.compare_sources(fnspid, yf_prices)
     missing = sorted(set(sample) - set(result["ticker_raw"]))
     result = result.assign(n_sampled=len(sample), n_missing=len(missing))
     out = settings.paths.results / out_name
@@ -154,6 +193,7 @@ def _crosscheck(settings, files: dict[str, Path], out_name: str) -> None:
 
 @data_app.command("crosscheck-prices")
 def data_crosscheck_prices(
+    ctx: typer.Context,
     n_tickers: Annotated[int, typer.Option(help="Number of random tickers.")] = 30,
     seed: Annotated[int, typer.Option(help="Sampling seed.")] = 2026,
 ) -> None:
@@ -161,18 +201,21 @@ def data_crosscheck_prices(
     import random
 
     from nsa.config import load_settings
+    from nsa.data.loaders import price_files, prices_dir
 
     settings = load_settings()
-    prices_dir = settings.paths.processed / "prices"
-    stems = sorted(p.stem for p in prices_dir.glob("*.parquet"))
+    stems = sorted(price_files(prices_dir(settings)))
     if not stems:
-        raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
+        raise typer.BadParameter(
+            f"no ingested prices in {prices_dir(settings)}; run ingest-prices first"
+        )
     sample = sorted(random.Random(seed).sample(stems, min(n_tickers, len(stems))))
-    _crosscheck(settings, {t: prices_dir / f"{t}.parquet" for t in sample}, "price_crosscheck.csv")
+    _crosscheck(ctx, settings, {t: t for t in sample}, "price_crosscheck.csv")
 
 
 @data_app.command("crosscheck-members")
 def data_crosscheck_members(
+    ctx: typer.Context,
     n_tickers: Annotated[int, typer.Option(help="Number of random eligible members.")] = 30,
     seed: Annotated[int, typer.Option(help="Sampling seed.")] = 2026,
     min_frac: Annotated[float, typer.Option(help="Eligibility threshold.")] = 0.30,
@@ -184,17 +227,19 @@ def data_crosscheck_members(
     import pandas as pd
 
     from nsa.config import load_settings
+    from nsa.data.loaders import price_files, prices_dir
 
     settings = load_settings()
-    prices_dir = settings.paths.processed / "prices"
-    by_upper = {p.stem.upper(): p for p in prices_dir.glob("*.parquet")}
+    by_upper = {stem.upper(): stem for stem in price_files(prices_dir(settings))}
     if not by_upper:
-        raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
-    cov = pd.read_parquet(settings.paths.results / "coverage.parquet")
+        raise typer.BadParameter(
+            f"no ingested prices in {prices_dir(settings)}; run ingest-prices first"
+        )
+    cov = pd.read_parquet(settings.paths.results / "coverage.parquet")  # loader-exempt: results/
     eligible = cov.loc[cov["frac_days_with_news"] >= min_frac, "ticker"].tolist()
     eligible = sorted(t for t in eligible if t in by_upper)
     sample = random.Random(seed).sample(eligible, min(n_tickers, len(eligible)))
-    _crosscheck(settings, {t: by_upper[t] for t in sample}, "price_crosscheck_members.csv")
+    _crosscheck(ctx, settings, {t: by_upper[t] for t in sample}, "price_crosscheck_members.csv")
 
 
 @data_app.command("price-rejects")
@@ -218,41 +263,35 @@ def data_price_rejects() -> None:
 
 @data_app.command("tz-audit")
 def data_tz_audit(
+    ctx: typer.Context,
     candidates: Annotated[
         list[str] | None, typer.Option("--tz", help="Candidate source timezones (repeatable).")
     ] = None,
 ) -> None:
     """Audit the timezone and time precision of news timestamps; write results/tz_audit/*.csv."""
     import duckdb
-    import pandas as pd
 
     from nsa.config import load_settings
+    from nsa.data import loaders
     from nsa.data.tz_audit import hour_histogram, reaction_test, time_precision_table
-    from nsa.validation.holdout import guard_from_settings
 
     settings = load_settings()
-    glob = (settings.paths.processed / "news" / "**" / "*.parquet").as_posix()
-    prices_dir = settings.paths.processed / "prices"
-    files = sorted(prices_dir.glob("*.parquet"))
-    if not files:
+    prices_dir = loaders.prices_dir(settings)
+    if not loaders.price_files(prices_dir):
         raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
     tzs = candidates or ["UTC", "America/New_York"]
-    guard = guard_from_settings(settings)
-    holdout = settings.dates.holdout_start.isoformat()
-    src = f"read_parquet('{glob}', hive_partitioning=true)"
-    con = duckdb.connect()
-    # Pre-holdout rows only: the audit must not look at holdout-period data.
-    light = con.sql(
-        f"SELECT ts_source, source_file FROM {src} WHERE ts_source < TIMESTAMP '{holdout}'"
-    ).df()
+    guard = _holdout_guard(ctx, settings)
+    holdout = settings.dates.holdout_start
+    # Pre-holdout rows only, whether or not the holdout was unlocked.
+    light = loaders.load_news(["ts_source", "source_file"], settings, until=holdout)
     precision = time_precision_table(light)
     del light
-    timed = con.sql(
-        f"SELECT ts_source, ticker_raw, title, headline_hash, publisher, source_file FROM {src} "
-        f"WHERE ts_source < TIMESTAMP '{holdout}' AND ts_source != date_trunc('day', ts_source)"
-    ).df()
-    prices = pd.concat([pd.read_parquet(f) for f in files], ignore_index=True)
-    prices = guard.truncate(prices)
+    cols = ["ts_source", "ticker_raw", "title", "headline_hash", "publisher", "source_file"]
+    src = loaders.news_query(cols, loaders.news_glob(settings), until=holdout)
+    con = duckdb.connect()
+    timed = con.sql(f"SELECT * FROM ({src}) WHERE ts_source != date_trunc('day', ts_source)").df()
+    con.close()
+    prices = loaders.load_prices(None, settings, guard, truncate=True)
     out = settings.paths.results / "tz_audit"
     out.mkdir(parents=True, exist_ok=True)
     precision.to_csv(out / "time_precision.csv", index=False)
@@ -279,6 +318,7 @@ def data_unmatched_tickers() -> None:
     import pandas as pd
 
     from nsa.config import load_settings
+    from nsa.data import loaders
     from nsa.data.download import SP500_FILENAME
     from nsa.data.universe import (
         DEFAULT_TICKER_MAP,
@@ -289,11 +329,11 @@ def data_unmatched_tickers() -> None:
 
     settings = load_settings()
     sp500 = settings.paths.raw / "sp500" / SP500_FILENAME
-    prices_dir = settings.paths.processed / "prices"
-    news_glob = (settings.paths.processed / "news" / "**" / "*.parquet").as_posix()
+    prices_dir = loaders.prices_dir(settings)
     if not sp500.is_file():
         raise typer.BadParameter(f"missing constituents file: {sp500}")
-    stems = {p.stem for p in prices_dir.glob("*.parquet")}
+    stems = set(loaders.price_files(prices_dir))
+    news = loaders.news_query(["ticker_raw", "ts_source"], loaders.news_glob(settings))
     if not stems:
         raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
     # Coverage counts only (rows per ticker); no returns are read.
@@ -301,7 +341,7 @@ def data_unmatched_tickers() -> None:
         duckdb.connect()
         .sql(
             "SELECT ticker_raw, CAST(ts_source AS DATE) AS date, count(*) AS n "
-            f"FROM read_parquet('{news_glob}', hive_partitioning=true) GROUP BY 1, 2"
+            f"FROM ({news}) GROUP BY 1, 2"
         )
         .df()
     )
@@ -360,6 +400,7 @@ def data_build_panel() -> None:
         panel_sessions,
     )
     from nsa.data.download import SP500_FILENAME
+    from nsa.data.loaders import news_glob
     from nsa.data.universe import TickerMap, load_constituents
 
     settings = load_settings()
@@ -375,7 +416,7 @@ def data_build_panel() -> None:
     sessions = panel_sessions(dates.dev_start, dates.data_end)
     # No prices or returns are read anywhere in this command: coverage is news counts only.
     news_daily = build_news_daily(
-        (news_dir / "**" / "*.parquet").as_posix(),
+        news_glob(settings),
         sessions,
         settings,
         constituents=constituents,

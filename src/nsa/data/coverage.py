@@ -17,6 +17,7 @@ import pandas as pd
 
 from nsa.config import Settings
 from nsa.data.calendar import assign_session, trading_sessions
+from nsa.data.loaders import news_query
 from nsa.data.universe import DEFAULT_TICKER_MAP, TickerMap
 
 SOURCE_PREFIX = "n_headlines_"
@@ -79,7 +80,7 @@ def _news_source(con: duckdb.DuckDBPyConnection, news: pd.DataFrame | str | Path
     if isinstance(news, pd.DataFrame):
         con.register("news_df", news[_NEWS_COLUMNS])
         return "news_df"
-    return f"read_parquet({_sql_str(Path(news).as_posix())}, hive_partitioning=true)"
+    return f"({news_query(_NEWS_COLUMNS, Path(news).as_posix())})"
 
 
 def build_news_daily(

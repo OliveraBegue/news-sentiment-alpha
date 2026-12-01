@@ -226,8 +226,10 @@ def _crosscheck_env(tmp_path: Path, monkeypatch, fetch, compare):
     f = _frame("AAA", [100.0, 101.0, 102.0, 103.0])
     f["date"] = pd.to_datetime(["2021-12-29", "2021-12-30", "2022-01-03", "2022-01-04"])
     f.to_parquet(proc / "AAA.parquet", index=False)
+    (tmp_path / "configs").mkdir()
+    (tmp_path / "configs" / "ticker_map.yaml").write_text("renames: []\n")
     settings = SimpleNamespace(
-        paths=SimpleNamespace(processed=tmp_path / "proc", results=tmp_path / "res"),
+        paths=SimpleNamespace(root=tmp_path, processed=tmp_path / "proc", results=tmp_path / "res"),
         dates=SimpleNamespace(dev_start=date(2010, 1, 1), holdout_start=date(2022, 1, 1)),
     )
     monkeypatch.setattr("nsa.config.load_settings", lambda: settings)

@@ -145,3 +145,25 @@ def test_null_python_date_is_rejected(guard):
     df = pd.DataFrame({"date": [date(2020, 1, 1), None]})
     with pytest.raises(ValueError, match="1 null"):
         guard.check(df)
+
+
+@pytest.mark.parametrize("fail_at", ["fsync", "replace"])
+def test_unlock_log_write_is_atomic(tmp_path, monkeypatch, fail_at):
+    import nsa.validation.holdout as holdout
+
+    log = tmp_path / "holdout_log.json"
+    HoldoutGuard(HOLDOUT, log).unlock("first", "h1")
+    before = log.read_bytes()
+
+    def boom(*a, **k):
+        raise OSError("simulated failure mid-write")
+
+    monkeypatch.setattr(holdout.os, fail_at, boom)
+    g = HoldoutGuard(HOLDOUT, log)
+    with pytest.raises(OSError, match="simulated"):
+        g.unlock("second", "h2")
+    assert log.read_bytes() == before  # previous log intact and valid
+    assert json.loads(log.read_text())[0]["reason"] == "first"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["holdout_log.json"]  # no temp left
+    with pytest.raises(HoldoutLockedError):  # a failed unlock leaves the guard locked
+        g.check(_df("2022-03-01"))

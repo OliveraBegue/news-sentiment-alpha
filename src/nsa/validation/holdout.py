@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from datetime import UTC, date, datetime
 from pathlib import Path
 
@@ -10,6 +12,22 @@ import pandas as pd
 from pandas.api.types import is_datetime64_any_dtype
 
 from nsa.config import Settings
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` so readers see either the old or the new file, never a partial
+    one: write a temp file in the same directory, flush and fsync it, then ``os.replace``."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 class HoldoutLockedError(RuntimeError):
@@ -79,7 +97,11 @@ class HoldoutGuard:
         return json.loads(self.log_path.read_text(encoding="utf-8"))
 
     def unlock(self, reason: str, config_hash: str) -> None:
-        """Append an entry to the unlock log and unlock this instance."""
+        """Append an entry to the unlock log and unlock this instance.
+
+        The log is rewritten atomically (temp file in the same directory + ``os.replace``): a
+        failure mid-write leaves the previous log intact and this instance locked.
+        """
         entries = self._read_log()
         entries.append(
             {
@@ -88,8 +110,7 @@ class HoldoutGuard:
                 "config_hash": config_hash,
             }
         )
-        self.log_path.parent.mkdir(parents=True, exist_ok=True)
-        self.log_path.write_text(json.dumps(entries, indent=2), encoding="utf-8")
+        _atomic_write_text(self.log_path, json.dumps(entries, indent=2))
         self._unlocked = True
 
     def n_unlocks(self) -> int:
