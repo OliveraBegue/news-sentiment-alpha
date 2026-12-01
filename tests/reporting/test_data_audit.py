@@ -196,7 +196,6 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
         json.dumps(
             {
                 "rows_in": 50,
-                "rows_dropped_pre2009": 1,
                 "rows_unassigned": 4,
                 "rows_assigned": 45,
                 "rows_not_member_on_session": 20,

@@ -1,5 +1,4 @@
 year,source_file,n_rows,n_distinct_headlines
-1969,All_external.csv,1,1
 2009,All_external.csv,11354,5824
 2009,nasdaq_exteral_data.csv,846,298
 2010,All_external.csv,88531,51464

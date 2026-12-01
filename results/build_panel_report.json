@@ -1,6 +1,5 @@
 {
-  "rows_in": 5543345,
-  "rows_dropped_pre2009": 1,
+  "rows_in": 5543344,
   "rows_unassigned": 12156,
   "rows_assigned": 5531188,
   "rows_not_member_on_session": 4058925,
@@ -11,5 +10,5 @@
     "all_external": "All_external.csv",
     "nasdaq": "nasdaq_exteral_data.csv"
   },
-  "config_hash": "2ab2c53bc63b"
+  "config_hash": "551ca590163b"
 }

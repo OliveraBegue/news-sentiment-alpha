@@ -13,6 +13,7 @@ import hashlib
 import json
 import shutil
 from dataclasses import asdict, dataclass, field
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -74,6 +75,24 @@ _STAGE_SCHEMA = pa.schema(
 )
 
 
+def manifest_download_date(raw_dir: Path) -> date | None:
+    """Latest ``downloaded_at`` date of the FNSPID news files in ``raw_dir/MANIFEST.json``.
+
+    Returns None when the manifest is absent or lists no news file; no news item can be dated
+    after the day the files were downloaded.
+    """
+    path = Path(raw_dir) / "MANIFEST.json"
+    if not path.is_file():
+        return None
+    entries = json.loads(path.read_text(encoding="utf-8"))
+    days = [
+        date.fromisoformat(e["downloaded_at"][:10])
+        for e in entries
+        if "Stock_news" in e["file"] and e.get("downloaded_at")
+    ]
+    return max(days) if days else None
+
+
 def _nullify(v: str | None) -> str | None:
     return v if v is not None and v.strip() != "" else None
 
@@ -86,6 +105,8 @@ def _stage_file(
     rep: IngestReport,
     parallel: bool,
     buffer_size: int | None,
+    valid_from: date,
+    valid_to: date | None,
 ) -> None:
     """Stream one CSV into the staging Parquet, updating the report counters."""
     rej, scan = f"rej_{idx}", f"rej_scan_{idx}"
@@ -133,6 +154,9 @@ def _stage_file(
             if not norm:
                 rep.rows_empty_title += 1
                 continue
+            if ts.date() < valid_from or (valid_to and ts.date() > valid_to):
+                rep.rows_rejected_date += 1  # out of range; only rows that would be kept
+                continue
             keep["ts_source"].append(ts)
             keep["ticker_raw"].append(ticker.strip())
             keep["title"].append(title)
@@ -168,11 +192,15 @@ def ingest_news(
     memory_limit: str = MEMORY_LIMIT,
     parallel: bool = False,
     buffer_size: int | None = None,
+    valid_from: date = date(2009, 1, 1),
+    valid_to: date | None = None,
 ) -> IngestReport:
     """Ingest FNSPID news CSVs into Parquet partitioned by `year` under `out_dir`.
 
     Rows are deduplicated on (ticker_raw, headline_hash, ts_source) across all files, keeping
-    the first occurrence in `csv_paths` order.
+    the first occurrence in `csv_paths` order. Rows whose timestamp does not parse or falls
+    outside ``[valid_from, valid_to]`` (``valid_to=None``: no upper bound) are counted in
+    ``rows_rejected_date``.
     """
     out_dir = Path(out_dir)
     tmp_dir = Path(tmp_dir) if tmp_dir else out_dir.parent / ".ingest_tmp"
@@ -188,7 +216,9 @@ def ingest_news(
         con.execute(f"PRAGMA temp_directory='{(tmp_dir / 'spill').as_posix()}'")
         with pq.ParquetWriter(stage, _STAGE_SCHEMA) as writer:
             for idx, path in enumerate(csv_paths):
-                _stage_file(con, Path(path), idx, writer, rep, parallel, buffer_size)
+                _stage_file(
+                    con, Path(path), idx, writer, rep, parallel, buffer_size, valid_from, valid_to
+                )
         rep.rows_duplicate = con.execute(
             "SELECT count(*) - count(DISTINCT (ticker_raw, headline_hash, ts_source)) "
             "FROM read_parquet(?)",

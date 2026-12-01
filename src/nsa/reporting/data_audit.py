@@ -542,10 +542,11 @@ def render_data_audit(
         f"{_n(news['nasdaq_index_n_distinct'])}, so no row went missing in parsing."
     )
     w(
-        f"- When the daily panel is built, {_n(panel['rows_dropped_pre2009'])} row with an "
-        f"impossible date (before 2009) is dropped and {_n(panel['rows_unassigned'])} rows "
-        f"cannot be assigned to a trading session of the study calendar ({dev_y0}-{end_y}); "
-        "both are counted."
+        "- Impossible dates (such as the epoch placeholder 1969-12-31) are rejected at "
+        f"ingestion and counted in the {_n(news['rows_rejected_date'])} date rejections above. "
+        f"When the daily panel is built, {_n(panel['rows_unassigned'])} rows cannot be "
+        f"assigned to a trading session of the study calendar ({dev_y0}-{end_y}); "
+        "they are counted."
     )
     w("")
     w(

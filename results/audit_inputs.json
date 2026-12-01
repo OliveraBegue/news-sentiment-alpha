@@ -17,13 +17,6 @@
   },
   "headline_ticker_pairs": [
     {
-      "year": 1969,
-      "source_file": "All_external.csv",
-      "n_rows": 1,
-      "n_distinct_headline_ticker": 1,
-      "n_distinct_headlines": 1
-    },
-    {
       "year": 2009,
       "source_file": "All_external.csv",
       "n_rows": 11354,

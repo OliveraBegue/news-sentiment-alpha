@@ -158,8 +158,8 @@ def test_build_news_daily_report_accounting(tmp_path, tmap):
     sessions = _sessions("2021-03-01", "2021-03-31")
     news = _news(
         [
-            ("1969-12-31", "AAPL", "epoch", "p", ALL_EXT),  # junk date
-            ("2008-06-01", "AAPL", "old", "p", ALL_EXT),  # pre-2009
+            ("1969-12-31", "AAPL", "epoch", "p", ALL_EXT),  # before sessions[0]
+            ("2008-06-01", "AAPL", "old", "p", ALL_EXT),  # before sessions[0]
             ("2021-02-25", "AAPL", "before", "p", ALL_EXT),  # before sessions[0]
             ("2021-03-31", "AAPL", "after", "p", ALL_EXT),  # rolls past the last session
             ("2021-03-10", "AAPL", "ok1", "p", ALL_EXT),
@@ -169,10 +169,10 @@ def test_build_news_daily_report_accounting(tmp_path, tmap):
     nd = build_news_daily(news, sessions, _settings(True), constituents=cons, ticker_map=tmap)
     r = nd.attrs["report"]
     assert r["rows_in"] == 6
-    assert r["rows_dropped_pre2009"] == 2
-    assert r["rows_unassigned"] == 2
+    assert "rows_dropped_pre2009" not in r
+    assert r["rows_unassigned"] == 4  # epoch and 2008 rows are no longer pre-filtered
     assert r["rows_assigned"] == 2
-    assert r["rows_in"] == r["rows_assigned"] + r["rows_dropped_pre2009"] + r["rows_unassigned"]
+    assert r["rows_in"] == r["rows_assigned"] + r["rows_unassigned"]
     assert r["rows_not_member_on_session"] == 1
     assert int(nd["n_headlines"].sum()) == r["rows_assigned"]
 
@@ -410,7 +410,7 @@ def test_build_panel_cli_writes_outputs(tmp_path, monkeypatch):
     assert gate["passed"] is False and gate["reasons"]
     assert gate["n_eligible"] == 0  # 1 of ~42 dev member days has news
     report = json.loads((res / "build_panel_report.json").read_text())
-    assert report["rows_in"] == 4 and report["rows_dropped_pre2009"] == 1
+    assert report["rows_in"] == 4 and "rows_dropped_pre2009" not in report
     assert (res / "coverage.parquet").is_file()
     assert list(pd.read_csv(res / "holdout_coverage.csv")["month"]) == ["2022-01", "2022-02"]
     assert (root / "data" / "processed" / "news_daily.parquet").is_file()

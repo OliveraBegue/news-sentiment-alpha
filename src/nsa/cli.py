@@ -76,7 +76,7 @@ def data_manifest() -> None:
 def data_ingest_news() -> None:
     """Ingest FNSPID news CSVs into year-partitioned Parquet and save the ingest report."""
     from nsa.config import load_settings
-    from nsa.data.news import ingest_news
+    from nsa.data.news import ingest_news, manifest_download_date
 
     settings = load_settings()
     src = settings.paths.raw / "fnspid" / "Stock_news"
@@ -88,6 +88,7 @@ def data_ingest_news() -> None:
         csvs,
         settings.paths.processed / "news",
         tmp_dir=settings.paths.interim / "duckdb_tmp",
+        valid_to=manifest_download_date(settings.paths.raw),
     )
     out = settings.paths.results / "ingest_news_report.json"
     report.save(out)

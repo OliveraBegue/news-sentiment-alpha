@@ -2,13 +2,20 @@
 
 import hashlib
 import json
+from datetime import date
 from pathlib import Path
 
 import duckdb
 import pandas as pd
 import pytest
 
-from nsa.data.news import IngestReport, headline_hash, ingest_news, normalize_title
+from nsa.data.news import (
+    IngestReport,
+    headline_hash,
+    ingest_news,
+    manifest_download_date,
+    normalize_title,
+)
 from nsa.data.schemas import NewsSchema
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures"
@@ -170,3 +177,51 @@ def test_many_buffer_boundaries_keep_exact_counts(tmp_path):
     assert rep.nasdaq_index_max_plus_one == n
     assert rep.nasdaq_index_n_distinct == n
     assert len(pd.read_parquet(tmp_path / "o")) == n
+
+
+def _csv(path: Path, dates: list[str]) -> Path:
+    lines = ["Date,Article_title,Stock_symbol,Url,Publisher"]
+    lines += [f"{d},Story {i},AAPL,u{i},P" for i, d in enumerate(dates)]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def test_epoch_date_rejected_at_ingest(tmp_path):
+    src = _csv(tmp_path / "a.csv", ["1969-12-31 00:00:00 UTC", "2020-01-02 10:00:00 UTC"])
+    rep = ingest_news([src], tmp_path / "o")
+    assert rep.rows_rejected_date == 1
+    assert rep.rows_written == 1
+    assert pd.read_parquet(tmp_path / "o").ts_source.dt.year.tolist() == [2020]
+
+
+def test_future_date_rejected(tmp_path):
+    src = _csv(
+        tmp_path / "a.csv",
+        ["2020-01-02 10:00:00 UTC", "2024-01-09 10:00:00 UTC", "2024-01-10 00:00:00 UTC"],
+    )
+    rep = ingest_news([src], tmp_path / "o", valid_to=date(2024, 1, 9))
+    assert rep.rows_rejected_date == 1  # 2024-01-10 is after valid_to; 2024-01-09 is kept
+    assert rep.rows_written == 2
+    rep = ingest_news([src], tmp_path / "o2")  # no upper bound by default
+    assert rep.rows_rejected_date == 0 and rep.rows_written == 3
+
+
+def test_manifest_download_date(tmp_path):
+    assert manifest_download_date(tmp_path) is None
+    (tmp_path / "MANIFEST.json").write_text(
+        json.dumps(
+            [
+                {
+                    "file": "fnspid/Stock_news/All_external.csv",
+                    "downloaded_at": "2026-11-30T22:07:32+00:00",
+                },
+                {
+                    "file": "fnspid/Stock_news/nasdaq_exteral_data.csv",
+                    "downloaded_at": "2026-12-01T01:00:00+00:00",
+                },
+                {"file": "sp500/x.csv", "downloaded_at": "2030-01-01T00:00:00+00:00"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    assert manifest_download_date(tmp_path) == date(2026, 12, 1)

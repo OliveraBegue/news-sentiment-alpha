@@ -22,7 +22,6 @@ from nsa.data.universe import DEFAULT_TICKER_MAP, TickerMap
 SOURCE_PREFIX = "n_headlines_"
 _KNOWN_SOURCES = {"All_external.csv": "all_external", "nasdaq_exteral_data.csv": "nasdaq"}
 _NEWS_COLUMNS = ["ts_source", "ticker_raw", "headline_hash", "publisher", "source_file"]
-_MIN_YEAR = 2009
 _END_OF_DAY = pd.Timedelta(hours=23, minutes=59, seconds=59)
 
 
@@ -102,12 +101,13 @@ def build_news_daily(
     session strictly after D. Otherwise ``assign_session`` is applied to ``ts_source`` read in
     ``settings.news.source_tz`` with ``settings.news.cutoff``.
 
-    Rows with ``ts_source`` year < 2009 are dropped (junk dates). Output columns: ``session,
+    Invalid dates are rejected at ingestion (``ingest_news``), so no date filter is applied here.
+    Output columns: ``session,
     ticker, n_headlines, n_unique_headlines`` (distinct headline_hash), ``publishers`` (number of
     distinct non-null publishers), one ``n_headlines_<source>`` per source file and, when
     ``constituents`` is given, ``is_member`` (canonical member on that session). All tickers are
     kept. The accounting is in ``.attrs["report"]``; ``rows_in == rows_assigned +
-    rows_dropped_pre2009 + rows_unassigned``.
+    rows_unassigned``.
     """
     cfg = settings.news
     tmap = ticker_map or TickerMap.from_yaml(DEFAULT_TICKER_MAP)
@@ -120,12 +120,8 @@ def build_news_daily(
     else:
         key_sql = "CAST(ts_source AS TIMESTAMP)"
     cols = ", ".join(_NEWS_COLUMNS)  # titles and urls are never read
-    con.execute(
-        f"CREATE TEMP VIEW kept AS SELECT {cols}, {key_sql} AS _key FROM {src} "
-        f"WHERE ts_source IS NULL OR year(ts_source) >= {_MIN_YEAR}"
-    )
+    con.execute(f"CREATE TEMP VIEW kept AS SELECT {cols}, {key_sql} AS _key FROM {src}")
     rows_in = con.sql(f"SELECT count(*) FROM {src}").fetchall()[0][0]
-    rows_kept = con.sql("SELECT count(*) FROM kept").fetchall()[0][0]
 
     keys = con.sql("SELECT DISTINCT _key AS key FROM kept WHERE _key IS NOT NULL").df()
     stamps = keys["key"].astype("datetime64[ns]")
@@ -175,8 +171,7 @@ def build_news_daily(
 
     daily.attrs["report"] = {
         "rows_in": int(rows_in),
-        "rows_dropped_pre2009": int(rows_in - rows_kept),
-        "rows_unassigned": int(rows_kept - rows_assigned),
+        "rows_unassigned": int(rows_in - rows_assigned),
         "rows_assigned": rows_assigned,
         "rows_not_member_on_session": not_member,
         "n_tickers": int(daily["ticker"].nunique()),
