@@ -12,10 +12,16 @@ import pandas as pd
 
 from nsa.config import Settings, config_hash
 
+# Outputs rewritten by the very runs that stamp them; changes there do not make code dirty.
+_DIRTY_EXCLUDE = (":(top)", ":(top,exclude)results", ":(top,exclude)reports")
 
-def _git_commit() -> str:
-    """Short HEAD hash, suffixed ``+dirty`` when tracked files have uncommitted changes."""
-    cwd = Path(__file__).resolve().parent
+
+def _git_commit(cwd: Path | None = None) -> str:
+    """Short HEAD hash, suffixed ``+dirty`` when tracked files have uncommitted changes.
+
+    Changes under ``results/`` and ``reports/`` are ignored: the same run rewrites them.
+    """
+    cwd = cwd or Path(__file__).resolve().parent
     try:
         head = subprocess.run(
             ["git", "rev-parse", "--short", "HEAD"],
@@ -27,7 +33,7 @@ def _git_commit() -> str:
         if not head:
             return "unknown"
         status = subprocess.run(
-            ["git", "status", "--porcelain", "--untracked-files=no"],
+            ["git", "status", "--porcelain", "--untracked-files=no", "--", *_DIRTY_EXCLUDE],
             capture_output=True,
             text=True,
             check=True,

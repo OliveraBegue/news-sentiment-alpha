@@ -68,7 +68,8 @@ def test_ingest_counts_match(result):
     rep, _ = result
     assert rep.rows_read == 54
     assert rep.rows_rejected_csv == 1  # malformed row (too many columns)
-    assert rep.rows_rejected_date == 2  # 'not-a-date' and a date-only value
+    assert rep.rows_rejected_bad_format == 2  # 'not-a-date' and a date-only value
+    assert rep.rows_rejected_date == 0  # no parsed date is outside the valid range
     assert rep.rows_rejected == 3
     assert rep.rows_null_ticker == 1
     assert rep.rows_empty_title == 1
@@ -204,6 +205,36 @@ def test_future_date_rejected(tmp_path):
     assert rep.rows_written == 2
     rep = ingest_news([src], tmp_path / "o2")  # no upper bound by default
     assert rep.rows_rejected_date == 0 and rep.rows_written == 3
+
+
+def test_null_ticker_takes_precedence_over_date_range(tmp_path):
+    src = tmp_path / "a.csv"
+    src.write_text(
+        "Date,Article_title,Stock_symbol,Url,Publisher\n"
+        "1969-12-31 00:00:00 UTC,Epoch story,,u0,P\n"
+        "2020-01-02 10:00:00 UTC,Good story,AAPL,u1,P\n",
+        encoding="utf-8",
+    )
+    rep = ingest_news([src], tmp_path / "o")
+    assert rep.rows_null_ticker == 1
+    assert rep.rows_rejected_date == 0  # a row without ticker is never a date reject
+    assert rep.rows_rejected_bad_format == 0
+    assert rep.rows_written == 1
+
+
+def test_unparseable_timestamp_is_bad_format_not_date(tmp_path):
+    src = _csv(tmp_path / "a.csv", ["2020-01-02", "2020-01-02 10:00:00 UTC"])
+    rep = ingest_news([src], tmp_path / "o")
+    assert (rep.rows_rejected_bad_format, rep.rows_rejected_date) == (1, 0)
+    assert rep.rows_rejected == 1 and rep.rows_written == 1
+
+
+def test_valid_from_boundary(tmp_path):
+    src = _csv(tmp_path / "a.csv", ["2008-12-31 23:59:59 UTC", "2009-01-01 00:00:00 UTC"])
+    rep = ingest_news([src], tmp_path / "o")
+    assert rep.rows_rejected_date == 1
+    kept = pd.read_parquet(tmp_path / "o").ts_source.tolist()
+    assert kept == [pd.Timestamp("2009-01-01 00:00:00")]
 
 
 def test_manifest_download_date(tmp_path):

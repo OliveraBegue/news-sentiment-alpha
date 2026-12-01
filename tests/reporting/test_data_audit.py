@@ -22,10 +22,11 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
         json.dumps(
             {
                 "rows_read": 100,
-                "rows_rejected": 0,
-                "rows_rejected_csv": 0,
-                "rows_rejected_date": 0,
-                "rows_null_ticker": 40,
+                "rows_rejected": 5,
+                "rows_rejected_csv": 1,
+                "rows_rejected_bad_format": 3,
+                "rows_rejected_date": 1,
+                "rows_null_ticker": 35,
                 "rows_empty_title": 0,
                 "rows_duplicate": 10,
                 "rows_written": 50,
@@ -299,6 +300,11 @@ def test_render_on_fixture_results(tmp_path):
     assert "25.0%" in text  # survivorship: 1 of 4 development members has no price file
     assert "MSFT is absent from `All_external.csv`" in text
     assert "META has `nasdaq_exteral_data.csv` rows only from the holdout onward." in text
+    # News rejections: one label for all three reasons, format and range reported separately.
+    assert "rejected (malformed CSV, bad timestamp, or date outside 2009-01-01..download date)" in (
+        text
+    )
+    assert "bad timestamp format: 3" in text and "date outside the valid range: 1" in text
 
 
 def test_render_raises_when_an_artifact_is_missing(tmp_path):

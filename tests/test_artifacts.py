@@ -59,3 +59,38 @@ def test_clean_tree_has_no_marker(monkeypatch):
 
     monkeypatch.setattr(subprocess, "run", fake_run)
     assert _git_commit() == "abc1234"
+
+
+def test_dirty_check_excludes_results_and_reports(monkeypatch):
+    seen = []
+
+    def fake_run(cmd, **k):
+        seen.append(cmd)
+        out = "abc1234\n" if "rev-parse" in cmd else ""
+        return subprocess.CompletedProcess(cmd, 0, stdout=out, stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    _git_commit()
+    status = next(c for c in seen if "status" in c)
+    assert ":(top,exclude)results" in status and ":(top,exclude)reports" in status
+
+
+def _git(repo, *args):
+    subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
+
+
+def test_dirty_marker_on_real_repo_ignores_results_and_reports(tmp_path):
+    repo = tmp_path / "repo"
+    for rel in ["src/a.py", "results/r.csv", "reports/x.md"]:
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("v1\n")
+    _git(repo, "init", "-q")
+    _git(repo, "add", ".")
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "init")
+    sub = repo / "src"  # run from a subdirectory, like the package does
+    assert not _git_commit(sub).endswith("+dirty")
+    (repo / "results" / "r.csv").write_text("v2\n")
+    (repo / "reports" / "x.md").write_text("v2\n")
+    assert not _git_commit(sub).endswith("+dirty")
+    (repo / "src" / "a.py").write_text("v2\n")
+    assert _git_commit(sub).endswith("+dirty")

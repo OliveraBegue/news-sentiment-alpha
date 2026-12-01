@@ -513,7 +513,11 @@ def render_data_audit(
     acc = pd.DataFrame(
         [
             ("rows read", _n(news["rows_read"])),
-            ("rejected (malformed CSV or bad timestamp)", _n(news["rows_rejected"])),
+            (
+                "rejected (malformed CSV, bad timestamp, or date outside "
+                "2009-01-01..download date)",
+                _n(news["rows_rejected"]),
+            ),
             ("no ticker (general market news, not usable per stock)", _n(news["rows_null_ticker"])),
             ("empty title", _n(news["rows_empty_title"])),
             ("exact duplicates (same headline, ticker and timestamp)", _n(news["rows_duplicate"])),
@@ -535,8 +539,13 @@ def render_data_audit(
         "parallel scanner can split a file inside such a field and silently mangle rows."
     )
     w(
-        "- Timestamps must match exactly `YYYY-MM-DD HH:MM:SS`; anything else would be "
-        f"rejected and counted ({_n(news['rows_rejected_date'])} were)."
+        f"- Rejections by reason: malformed CSV: {_n(news['rows_rejected_csv'])}; "
+        f"bad timestamp format: {_n(news['rows_rejected_bad_format'])} (timestamps must match "
+        "exactly `YYYY-MM-DD HH:MM:SS`); "
+        f"date outside the valid range: {_n(news['rows_rejected_date'])} (the timestamp parsed "
+        "but is dated before 2009-01-01 or after the download date). A row is counted under "
+        "the first reason that applies (bad timestamp, then no ticker, then empty title, then "
+        "date range), so rows without a ticker or title are never date rejects."
     )
     w(
         "- Integrity check on the Nasdaq file's own row index: max + 1 = "
@@ -545,7 +554,8 @@ def render_data_audit(
     )
     w(
         "- Impossible dates (such as the epoch placeholder 1969-12-31) are rejected at "
-        f"ingestion and counted in the {_n(news['rows_rejected_date'])} date rejections above. "
+        f"ingestion and counted in the {_n(news['rows_rejected_date'])} date-range rejections "
+        "above (when they have a ticker and a title). "
         f"When the daily panel is built, {_n(panel['rows_unassigned'])} rows cannot be "
         f"assigned to a trading session of the study calendar ({dev_y0}-{end_y}); "
         "they are counted."

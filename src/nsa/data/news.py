@@ -40,12 +40,21 @@ def headline_hash(title_norm: str) -> str:
 
 @dataclass
 class IngestReport:
-    """Row accounting. rows_written = read - rejected - null_ticker - empty_title - duplicate."""
+    """Row accounting. rows_written = read - rejected - null_ticker - empty_title - duplicate.
+
+    Each parsed row is counted under the FIRST reason that applies, in this order: unparseable
+    timestamp (``rows_rejected_bad_format``) -> null ticker (``rows_null_ticker``) -> empty title
+    (``rows_empty_title``) -> date outside ``[valid_from, valid_to]`` (``rows_rejected_date``).
+    A row lacking a ticker or a title is therefore never counted as a date reject, so
+    ``rows_rejected_date`` only counts rows that would otherwise have been kept. CSV-level
+    rejects (``rows_rejected_csv``) never reach this classification.
+    """
 
     rows_read: int = 0
-    rows_rejected: int = 0  # = rows_rejected_csv + rows_rejected_date
+    rows_rejected: int = 0  # = rows_rejected_csv + rows_rejected_bad_format + rows_rejected_date
     rows_rejected_csv: int = 0
-    rows_rejected_date: int = 0
+    rows_rejected_bad_format: int = 0  # timestamp not exactly 'YYYY-MM-DD HH:MM:SS[ UTC]'
+    rows_rejected_date: int = 0  # parsed timestamp outside the valid date range
     rows_null_ticker: int = 0
     rows_empty_title: int = 0
     rows_duplicate: int = 0
@@ -141,9 +150,11 @@ def _stage_file(
         keep: dict[str, list] = {f.name: [] for f in _STAGE_SCHEMA}
         for i in range(n):
             seq += 1
+            # Precedence (see IngestReport): bad timestamp -> null ticker -> empty title ->
+            # date range. The first failing check wins; later checks never see the row.
             ts = d["ts"][i]
             if ts is None:
-                rep.rows_rejected_date += 1
+                rep.rows_rejected_bad_format += 1
                 continue
             ticker = _nullify(d["Stock_symbol"][i])
             if ticker is None:
@@ -156,7 +167,7 @@ def _stage_file(
                 continue
             if ts.date() < valid_from or (valid_to and ts.date() > valid_to):
                 rep.rows_rejected_date += 1  # out of range; only rows that would be kept
-                continue
+                continue  # valid_from is inclusive at 00:00:00 (2008-12-31 23:59:59 rejected)
             keep["ts_source"].append(ts)
             keep["ticker_raw"].append(ticker.strip())
             keep["title"].append(title)
@@ -198,9 +209,12 @@ def ingest_news(
     """Ingest FNSPID news CSVs into Parquet partitioned by `year` under `out_dir`.
 
     Rows are deduplicated on (ticker_raw, headline_hash, ts_source) across all files, keeping
-    the first occurrence in `csv_paths` order. Rows whose timestamp does not parse or falls
-    outside ``[valid_from, valid_to]`` (``valid_to=None``: no upper bound) are counted in
-    ``rows_rejected_date``.
+    the first occurrence in `csv_paths` order.
+
+    Rejection precedence for each parsed row: unparseable timestamp
+    (``rows_rejected_bad_format``) -> null ticker -> empty title -> calendar date outside
+    ``[valid_from, valid_to]``, both inclusive (``rows_rejected_date``; ``valid_to=None``: no
+    upper bound). Rows lacking a ticker or a title are never counted as date rejects.
     """
     out_dir = Path(out_dir)
     tmp_dir = Path(tmp_dir) if tmp_dir else out_dir.parent / ".ingest_tmp"
@@ -244,7 +258,9 @@ def ingest_news(
         for path in csv_paths:
             rep.by_file.setdefault(Path(path).name, 0)
         rep.rows_written = sum(rep.by_file.values())
-        rep.rows_rejected = rep.rows_rejected_csv + rep.rows_rejected_date
+        rep.rows_rejected = (
+            rep.rows_rejected_csv + rep.rows_rejected_bad_format + rep.rows_rejected_date
+        )
         expected = (
             rep.rows_read
             - rep.rows_rejected
