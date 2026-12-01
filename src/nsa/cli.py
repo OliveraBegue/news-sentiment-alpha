@@ -17,6 +17,20 @@ app.add_typer(data_app, name="data")
 app.add_typer(report_app, name="report")
 
 
+# Commands that may load holdout-guarded data WITHOUT truncation, and so honour
+# ``--unlock-holdout``. None yet: crosscheck-prices/-members, tz-audit and price-gaps read with
+# ``truncate=True`` (pre-holdout only, whatever the flag says). Add a command here when it loads
+# untruncated.
+_HOLDOUT_READERS: frozenset[str] = frozenset()
+_UNLOCK_NO_EFFECT = "this command does not read holdout data; --unlock-holdout has no effect"
+
+
+def _reject_unlock_flag(ctx: typer.Context, command: str | None) -> None:
+    """Fail fast when ``--unlock-holdout`` is given to a command that cannot honour it."""
+    if (ctx.obj or {}).get("unlock_holdout") and command not in _HOLDOUT_READERS:
+        raise typer.BadParameter(_UNLOCK_NO_EFFECT, param_hint="--unlock-holdout")
+
+
 @app.callback()
 def main(
     ctx: typer.Context,
@@ -25,8 +39,9 @@ def main(
         typer.Option(
             "--unlock-holdout",
             metavar="REASON",
-            help="Unlock the holdout for this run of a command that reads prices or returns; "
-            "the reason and config hash are appended to results/holdout_log.json.",
+            help="Unlock the holdout for this run of a command that loads prices or returns "
+            "without truncation (an error for any other command); the reason and config hash "
+            "are appended to results/holdout_log.json when such a load runs.",
         ),
     ] = None,
 ) -> None:
@@ -34,16 +49,36 @@ def main(
     if unlock_holdout is not None and not unlock_holdout.strip():
         raise typer.BadParameter("a non-empty reason is required", param_hint="--unlock-holdout")
     ctx.obj = {"unlock_holdout": unlock_holdout}
+    if ctx.invoked_subcommand not in {"data", "report", None}:
+        _reject_unlock_flag(ctx, ctx.invoked_subcommand)
 
 
-def _holdout_guard(ctx: typer.Context, settings):
-    """Holdout guard for a command that reads prices or returns. It is unlocked (and the unlock
-    logged) only when ``--unlock-holdout REASON`` was given."""
+@data_app.callback()
+def data_group(ctx: typer.Context) -> None:
+    """Data acquisition and processing commands."""
+    _reject_unlock_flag(ctx, ctx.invoked_subcommand)
+
+
+@report_app.callback()
+def report_group(ctx: typer.Context) -> None:
+    """Reporting commands."""
+    _reject_unlock_flag(ctx, ctx.invoked_subcommand)
+
+
+def _holdout_guard(ctx: typer.Context, settings, *, truncate: bool):
+    """Holdout guard for a command that loads prices or returns.
+
+    ``--unlock-holdout REASON`` unlocks it (and appends to the unlock log) only when the load
+    that follows is untruncated (``truncate=False``): an unlock that cannot change what is read
+    is never logged. With ``truncate=True`` the flag is an error.
+    """
     from nsa.config import config_hash
     from nsa.validation.holdout import guard_from_settings
 
     guard = guard_from_settings(settings)
     reason = (ctx.obj or {}).get("unlock_holdout")
+    if reason and truncate:
+        raise typer.BadParameter(_UNLOCK_NO_EFFECT, param_hint="--unlock-holdout")
     if reason:
         guard.unlock(reason, config_hash(settings))
         typer.echo(f"HOLDOUT UNLOCKED: {reason!r} (logged to {guard.log_path})", err=True)
@@ -164,7 +199,7 @@ def _crosscheck(ctx: typer.Context, settings, stems: dict[str, str], out_name: s
     sample = sorted(stems)
     start = settings.dates.dev_start
     end = settings.dates.holdout_start - timedelta(days=1)
-    guard = _holdout_guard(ctx, settings)
+    guard = _holdout_guard(ctx, settings, truncate=True)
     tmap = ticker_map(settings)
     label_of = {stem: label for label, stem in stems.items()}
     wanted = sorted({tmap.canonical(s, date.min) for s in label_of})
@@ -277,7 +312,7 @@ def data_price_gaps(ctx: typer.Context) -> None:
     settings = load_settings()
     cov = pd.read_parquet(settings.paths.results / "coverage.parquet")  # loader-exempt: results/
     members = sorted(cov.loc[cov["has_price_file"], "ticker"])
-    guard = _holdout_guard(ctx, settings)
+    guard = _holdout_guard(ctx, settings, truncate=True)
     prices = load_prices(members, settings, guard, truncate=True)
     end = settings.dates.holdout_start - timedelta(days=1)
     out = gap_summary(prices, sessions_covering(prices), settings.dates.dev_start, end)
@@ -310,7 +345,7 @@ def data_tz_audit(
     if not loaders.price_files(prices_dir):
         raise typer.BadParameter(f"no ingested prices in {prices_dir}; run ingest-prices first")
     tzs = candidates or ["UTC", "America/New_York"]
-    guard = _holdout_guard(ctx, settings)
+    guard = _holdout_guard(ctx, settings, truncate=True)
     holdout = settings.dates.holdout_start
     # Pre-holdout rows only, whether or not the holdout was unlocked.
     light = loaders.load_news(["ts_source", "source_file"], settings, until=holdout)
@@ -492,8 +527,7 @@ def report_data_audit(
     ] = False,
 ) -> None:
     """Write reports/data_audit.md and its figures from results/ (news counts only)."""
-    import subprocess
-
+    from nsa.artifacts import _git_commit
     from nsa.config import config_hash, load_settings
     from nsa.reporting.data_audit import collect_audit_inputs, render_data_audit
 
@@ -507,16 +541,7 @@ def report_data_audit(
             paths.results,
             holdout_start=settings.dates.holdout_start,
         )
-    try:
-        commit = subprocess.run(
-            ["git", "rev-parse", "--short", "HEAD"],
-            cwd=paths.root,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        commit = "unknown"
+    commit = _git_commit(paths.root)  # "+dirty" when tracked code differs from HEAD
     out_md = paths.reports / "data_audit.md"
     render_data_audit(
         paths.results,

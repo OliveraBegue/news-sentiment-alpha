@@ -20,11 +20,12 @@ more development data, and there is no way to "un-see" it.
   raises an error if a frame contains any row dated on or after the holdout start (unless an
   unlock with a reason is recorded in a log file), and `truncate` cuts a frame to pre-holdout
   dates.
-- There is no central loader yet. Each call site applies the guard itself: the price
-  cross-check and the time-zone audit call `guard.truncate`. `daily_returns` is **not**
-  guarded, so any new code that computes returns must truncate first.
-- There is no `--unlock-holdout` flag yet.
-- Planned for Plan 2: guarded loaders that every command goes through, and the unlock flag.
+- Prices and returns are read through guarded loaders (`nsa.data.loaders`); each takes the
+  guard and either raises on holdout rows or, with an explicit `truncate=True`, cuts them.
+- `nsa --unlock-holdout REASON <command>` unlocks the guard and appends the reason and config
+  hash to `results/holdout_log.json`, but only for a command whose load runs untruncated. Every
+  current command reads with `truncate=True`, so the flag is an error for all of them ("this
+  command does not read holdout data; --unlock-holdout has no effect") and nothing is logged.
 - The coverage gate needed to know whether the holdout has enough news. `holdout_coverage`
   takes no prices and outputs only counts; a test checks its signature has no price or return
   input. The data audit shows these counts and no holdout returns.

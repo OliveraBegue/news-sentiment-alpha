@@ -262,20 +262,68 @@ def _cli_repo(tmp_path: Path, monkeypatch) -> Path:
     return root
 
 
-def test_unlock_flag_logs_reason(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["data", "crosscheck-prices"],
+        ["data", "crosscheck-members"],
+        ["data", "tz-audit"],
+        ["data", "price-gaps"],
+        ["data", "price-rejects"],
+        ["data", "ingest-prices"],
+        ["report", "data-audit"],
+        ["version"],
+    ],
+)
+def test_unlock_flag_errors_on_commands_that_read_no_holdout_data(tmp_path, monkeypatch, command):
     root = _cli_repo(tmp_path, monkeypatch)
-    args = ["--unlock-holdout", "final evaluation run", "data", "crosscheck-prices"]
-    result = CliRunner().invoke(app, [*args, "--n-tickers", "2"])
-    assert result.exit_code == 0, result.output
-    log = json.loads((root / "results" / "holdout_log.json").read_text(encoding="utf-8"))
-    assert len(log) == 1
-    assert log[0]["reason"] == "final evaluation run"
+    result = CliRunner().invoke(app, ["--unlock-holdout", "final evaluation run", *command])
+    assert result.exit_code == 2, result.output
+    flat = re.sub(r"[─-╿\s]+", " ", result.output)  # strip rich's box and wrapping
+    assert "does not read holdout data; --unlock-holdout has no effect" in flat
+    assert not (root / "results" / "holdout_log.json").exists()  # nothing logged, nothing ran
+
+
+def _ctx_with_flag(reason):
+    import typer
+
+    ctx = typer.Context(typer.main.get_command(app))
+    ctx.obj = {"unlock_holdout": reason}
+    return ctx
+
+
+def test_guard_logs_only_for_untruncated_load(tmp_path, monkeypatch):
+    from nsa import cli
+
+    root = _cli_repo(tmp_path, monkeypatch)
     s = load_settings(root / "configs" / "default.yaml")
+    guard = cli._holdout_guard(_ctx_with_flag("final run"), s, truncate=False)
+    assert guard.n_unlocks() == 1
+    log = json.loads((root / "results" / "holdout_log.json").read_text(encoding="utf-8"))
+    assert [e["reason"] for e in log] == ["final run"]
     assert log[0]["config_hash"] == config_hash(s)
-    assert "HOLDOUT UNLOCKED" in result.output
-    # crosscheck keeps its pre-holdout restriction even when unlocked
-    xc = pd.read_csv(root / "results" / "price_crosscheck.csv")
-    assert set(xc["n_overlap"]) == {4}
+
+
+def test_guard_without_flag_never_logs(tmp_path, monkeypatch):
+    from nsa import cli
+
+    root = _cli_repo(tmp_path, monkeypatch)
+    s = load_settings(root / "configs" / "default.yaml")
+    for truncate in (True, False):
+        cli._holdout_guard(_ctx_with_flag(None), s, truncate=truncate)
+    assert not (root / "results" / "holdout_log.json").exists()
+
+
+def test_guard_with_flag_and_truncation_errors_without_logging(tmp_path, monkeypatch):
+    import typer
+
+    from nsa import cli
+
+    root = _cli_repo(tmp_path, monkeypatch)
+    s = load_settings(root / "configs" / "default.yaml")
+    with pytest.raises(typer.BadParameter, match="has no effect"):
+        cli._holdout_guard(_ctx_with_flag("x"), s, truncate=True)
+    assert not (root / "results" / "holdout_log.json").exists()
 
 
 def test_no_unlock_flag_writes_no_log(tmp_path, monkeypatch):
@@ -343,6 +391,19 @@ def test_scan_flags_reads_but_not_writes(tmp_path):
     (pkg / "doc.py").write_text("# mentions read_parquet( in a comment only\n")
     hits = parquet_read_violations(pkg, {"data/loaders.py"})
     assert [h.split(":")[0] for h in hits] == ["r1.py", "r2.py", "r3.py"]
+
+
+def test_data_audit_footer_uses_artifact_commit_with_dirty_marker(tmp_path, monkeypatch):
+    import nsa.artifacts
+    import nsa.reporting.data_audit as audit
+
+    _cli_repo(tmp_path, monkeypatch)
+    seen = {}
+    monkeypatch.setattr(nsa.artifacts, "_git_commit", lambda cwd=None: "abc1234+dirty")
+    monkeypatch.setattr(audit, "render_data_audit", lambda *a, **kw: seen.update(kw))
+    result = CliRunner().invoke(app, ["report", "data-audit", "--skip-collect"])
+    assert result.exit_code == 0, result.output
+    assert seen["git_commit"] == "abc1234+dirty"
 
 
 # --------------------------------------------------------------------------- price gaps
