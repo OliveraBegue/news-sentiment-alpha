@@ -16,10 +16,15 @@ more development data, and there is no way to "un-see" it.
 
 ## How this repo does it
 
-- `HoldoutGuard` (`src/nsa/validation/holdout.py`) raises an error if a loader returns any row
-  dated on or after the holdout start, unless an unlock is recorded in a log file with a reason.
-- Commands that need data near the boundary (price cross-check, time-zone audit) truncate to
-  pre-holdout dates through the guard.
+- `HoldoutGuard` (`src/nsa/validation/holdout.py`) offers `truncate` and `check`: `check`
+  raises an error if a frame contains any row dated on or after the holdout start (unless an
+  unlock with a reason is recorded in a log file), and `truncate` cuts a frame to pre-holdout
+  dates.
+- There is no central loader yet. Each call site applies the guard itself: the price
+  cross-check and the time-zone audit call `guard.truncate`. `daily_returns` is **not**
+  guarded, so any new code that computes returns must truncate first.
+- There is no `--unlock-holdout` flag yet.
+- Planned for Plan 2: guarded loaders that every command goes through, and the unlock flag.
 - The coverage gate needed to know whether the holdout has enough news. `holdout_coverage`
   takes no prices and outputs only counts; a test checks its signature has no price or return
   input. The data audit shows these counts and no holdout returns.

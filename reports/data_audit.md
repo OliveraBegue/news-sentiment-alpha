@@ -47,7 +47,9 @@ The accounting identity (read - rejected - no ticker - empty - duplicates = writ
 - Integrity check on the Nasdaq file's own row index: max + 1 = 2,491,785 and distinct values = 2,491,785, so no row went missing in parsing.
 - When the daily panel is built, 1 row with an impossible date (before 2009) is dropped and 12,156 rows cannot be assigned to a trading session of the study calendar (2010-2023); both are counted.
 
-**Repeated headlines.** Rows per distinct headline in the Nasdaq file are 1.5-2.0 in the development years but **4.9 in 2023**: in that year the same headline text appears in many more rows (after exact duplicates were removed), i.e. it is attached to several tickers or dates. A headline shared by many stocks is unlikely to be about any one of them, so repeated headlines must be identified and filtered before sentiment is scored (their content has not been inspected yet).
+**Repeated headlines.** Rows per distinct headline in the Nasdaq file are 1.5-2.0 in the development years but **4.9 in 2023**: in that year the same headline text appears in many more rows (after exact duplicates were removed), i.e. it is attached to several tickers or dates. Repeated headlines must be identified and filtered before sentiment is scored (their content has not been inspected yet).
+
+Evidence for 2023 (`nasdaq_exteral_data.csv`): 944,176 rows, 886,342 distinct (headline, ticker) pairs and 191,008 distinct headlines. Most repetition is therefore one headline attached to many tickers, not the same pair repeated (`results/audit_inputs.json`, counts only).
 
 <details><summary>Rows and distinct headlines per year and source</summary>
 
@@ -94,12 +96,14 @@ The field is labelled UTC, but that cannot be verified. Two checks on the timed 
 
 | assumed zone | headlines tested | sign agrees, same session | sign agrees, previous session |
 |---|---|---|---|
-| UTC | 732 | 0.813 | 0.531 |
-| America/New_York | 732 | 0.813 | 0.531 |
+| UTC | 758 | 0.817 | 0.531 |
+| America/New_York | 758 | 0.817 | 0.531 |
 
-Of 990 candidate headlines with a clock time, 246 had no price row for the assigned session (158 of the tickers involved have no price file at all) and 12 had a zero or missing return, leaving 732. The same-session hit rate (0.81) is far above the previous-session rate (0.53), so the **stamped date is the publication day**. The time zone of the clock times remains unknown.
+Of 990 candidate headlines with a clock time, 220 had no price row for the assigned session (138 of the tickers involved have no price file at all) and 12 had a zero or missing return, leaving 758. The same-session hit rate (0.82) is far above the previous-session rate (0.53), so, **for `All_external.csv`, the stamped date is the publication day**. The time zone of the clock times remains unknown.
 
-**Decision.** Every timestamp is treated as date-only: news stamped on day D feeds the first trading session strictly after D (as if published at the end of D, New York time). This never uses a headline before it existed, whatever the true zone. The cost is that a headline published before the close on D cannot be used for D's return; the signal is measured from the next session onward (config `news.date_only_convention: true`).
+*Limits of this evidence.* It rests on the timed `All_external.csv` headlines only (the Nasdaq file is 100% date-only and the only source in the holdout, so its stamps are untested). An independent reviewer check, not yet an artifact, used 11,442 date-only `All_external.csv` "shares are trading higher/lower" headlines (2010-2021): sign agreement with the same session 0.90, previous session 0.51, next session 0.55. If the Nasdaq file's stamps were ever earlier than publication, the convention below would leak there; that is not ruled out.
+
+**Decision.** Every timestamp is treated as date-only: news stamped on day D feeds the first trading session strictly after D (as if published at the end of D, New York time). This is independent of the unknown clock time zone, but it assumes the stamped date is not earlier than the publication day (shown for `All_external.csv` only, see above). The cost is that a headline published before the close on D cannot be used for D's return; the signal is measured from the next session onward (config `news.date_only_convention: true`).
 
 ## 4. Prices: ingestion and cross-check
 
@@ -203,7 +207,7 @@ The pass is weaker than the headline number:
 
 ## 9. What this means for Plan 2
 
-- Define the study universe as eligible names **with a price file and a minimum number of member days** (e.g. 250 leaves 343 names).
+- Define tradable membership **point in time**: a name is tradable on day t only if it is an index member on t, has a price on t, and has trailing news coverage (e.g. over 252 sessions) computed only from data before t. The 'eligible' set above uses coverage over the whole development period: fine for the go/no-go gate, but it must NOT be used as a fixed tradable universe (forward-looking selection). For scale only: requiring a price file and 250 member days leaves 343 names.
 - **Filter multi-ticker headlines** (the same headline on many tickers) before scoring sentiment.
 - Run a **split/jump consistency check** against Yahoo on study names before using returns.
 - Change price ingestion so a **non-positive open becomes missing** instead of dropping the whole row.
@@ -212,4 +216,4 @@ The pass is weaker than the headline number:
 
 ---
 
-Generated by `nsa report data-audit` | config_hash `2ab2c53bc63b` | commit `d3b1594` | 2026-12-01
+Generated by `nsa report data-audit` | config_hash `2ab2c53bc63b` | commit `1aad806` | 2026-12-01

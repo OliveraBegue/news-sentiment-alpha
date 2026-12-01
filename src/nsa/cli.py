@@ -60,6 +60,18 @@ def data_download(
         typer.echo(f"{entry['file']}  {entry['bytes']} bytes  sha256={entry['sha256'][:12]}")
 
 
+@data_app.command("manifest")
+def data_manifest() -> None:
+    """Write results/raw_manifest.json (file, source, revision, sha256, bytes) from data/raw."""
+    from nsa.config import load_settings
+    from nsa.data import download as dl
+
+    settings = load_settings()
+    out = settings.paths.results / "raw_manifest.json"
+    entries = dl.write_public_manifest(settings.paths.raw, out)
+    typer.echo(f"wrote {out} ({len(entries)} files)")
+
+
 @data_app.command("ingest-news")
 def data_ingest_news() -> None:
     """Ingest FNSPID news CSVs into year-partitioned Parquet and save the ingest report."""

@@ -116,6 +116,12 @@ def collect_audit_inputs(
         f"count(*) FILTER (WHERE ts_source < TIMESTAMP '{holdout_start.isoformat()}') "
         f"AS n_rows_dev FROM {src} WHERE ticker_raw IS NOT NULL GROUP BY 1, 2"
     ).df()
+    pairs = con.sql(
+        "SELECT CAST(year(ts_source) AS BIGINT) AS year, source_file, count(*) AS n_rows, "
+        "count(DISTINCT (headline_hash, ticker_raw)) AS n_distinct_headline_ticker, "
+        "count(DISTINCT headline_hash) AS n_distinct_headlines "
+        f"FROM {src} GROUP BY 1, 2 ORDER BY 1, 2"
+    ).df()
     results_dir.mkdir(parents=True, exist_ok=True)
     by_year.to_csv(results_dir / "news_by_year_source.csv", index=False)
 
@@ -152,6 +158,16 @@ def collect_audit_inputs(
             "n_files": len(stems),
             "n_lowercase_stems": sum(s != s.upper() for s in stems),
         },
+        "headline_ticker_pairs": [
+            {
+                "year": int(r.year),
+                "source_file": r.source_file,
+                "n_rows": int(r.n_rows),
+                "n_distinct_headline_ticker": int(r.n_distinct_headline_ticker),
+                "n_distinct_headlines": int(r.n_distinct_headlines),
+            }
+            for r in pairs.itertuples()
+        ],
         "news_date_range": {
             r.source_file: {
                 "first": pd.Timestamp(r.first).date().isoformat(),
@@ -537,10 +553,24 @@ def render_data_audit(
         f"{nasdaq_dev.min():.1f}-{nasdaq_dev.max():.1f} in the development years but "
         f"**{ratio_last:.1f} in {end_y}**: in that year the same headline text appears in many "
         "more rows (after exact duplicates were removed), i.e. it is attached to several "
-        "tickers or dates. A headline shared by many stocks is unlikely to be about any one of "
-        "them, so repeated headlines must be identified and filtered before sentiment is scored "
-        "(their content has not been inspected yet)."
+        "tickers or dates. Repeated headlines must be identified and filtered before "
+        "sentiment is scored (their content has not been inspected yet)."
     )
+    hp = [
+        r
+        for r in extra.get("headline_ticker_pairs", [])
+        if r["year"] == end_y and "nasdaq" in r["source_file"]
+    ]
+    if hp:
+        h = hp[0]
+        w("")
+        w(
+            f"Evidence for {end_y} (`{h['source_file']}`): {_n(h['n_rows'])} rows, "
+            f"{_n(h['n_distinct_headline_ticker'])} distinct (headline, ticker) pairs and "
+            f"{_n(h['n_distinct_headlines'])} distinct headlines. Most repetition is therefore "
+            "one headline attached to many tickers, not the same pair repeated "
+            "(`results/audit_inputs.json`, counts only)."
+        )
     w("")
     tbl = ratio[(ratio["year"] >= dev_y0 - 1) & (ratio["year"] <= end_y)].copy()
     tbl["source_file"] = tbl["source_file"].map(lambda s: f"`{s}`")
@@ -611,14 +641,26 @@ def render_data_audit(
         f"{_n(r0['n_zero_or_nan_ret'])} had a zero or missing return, leaving {_n(r0['n'])}. "
         "The same-session hit rate "
         f"({r0['hit_rate_same']:.2f}) is far above the previous-session rate "
-        f"({r0['hit_rate_prev']:.2f}), so the **stamped date is the publication day**. The time "
-        "zone of the clock times remains unknown."
+        f"({r0['hit_rate_prev']:.2f}), so, **for `All_external.csv`, the stamped date is the "
+        "publication day**. The time zone of the clock times remains unknown."
+    )
+    w("")
+    w(
+        "*Limits of this evidence.* It rests on the timed `All_external.csv` headlines only "
+        "(the Nasdaq file is 100% date-only and the only source in the holdout, so its stamps "
+        "are untested). An independent reviewer check, not yet an artifact, used 11,442 "
+        'date-only `All_external.csv` "shares are trading higher/lower" headlines '
+        "(2010-2021): sign agreement with the same session 0.90, previous session 0.51, next "
+        "session 0.55. If the Nasdaq file's stamps were ever earlier than publication, the "
+        "convention below would leak there; that is not ruled out."
     )
     w("")
     w(
         "**Decision.** Every timestamp is treated as date-only: news stamped on day D feeds the "
         "first trading session strictly after D (as if published at the end of D, New York "
-        "time). This never uses a headline before it existed, whatever the true zone. The cost "
+        "time). This is independent of the unknown clock time zone, but it assumes the stamped "
+        "date is not earlier than the publication day (shown for `All_external.csv` only, see "
+        "above). The cost "
         "is that a headline published before the close on D cannot be used for D's return; the "
         "signal is measured from the next session onward (config `news.date_only_convention: "
         "true`)."
@@ -956,8 +998,12 @@ def render_data_audit(
     w(f"## {SECTION_TITLES[8]}")
     w("")
     w(
-        "- Define the study universe as eligible names **with a price file and a minimum "
-        f"number of member days** (e.g. 250 leaves {n_elig_ok} names)."
+        "- Define tradable membership **point in time**: a name is tradable on day t only if it "
+        "is an index member on t, has a price on t, and has trailing news coverage (e.g. over "
+        "252 sessions) computed only from data before t. The 'eligible' set above uses "
+        "coverage over the whole development period: fine for the go/no-go gate, but it must "
+        "NOT be used as a fixed tradable universe (forward-looking selection). For scale only: "
+        f"requiring a price file and 250 member days leaves {n_elig_ok} names."
     )
     w(
         "- **Filter multi-ticker headlines** (the same headline on many tickers) "

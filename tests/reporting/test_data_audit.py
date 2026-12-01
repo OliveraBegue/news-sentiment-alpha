@@ -369,3 +369,12 @@ def test_collect_audit_inputs(tmp_path):
     assert info["price_files"] == {"n_files": 3, "n_lowercase_stems": 1}
     assert info["factors"]["first_date"] == "2015-01-02"
     assert info["factors"]["n_rows"] == 2
+    assert info["headline_ticker_pairs"] == [
+        {
+            "year": 2015,
+            "source_file": "nasdaq_exteral_data.csv",
+            "n_rows": 3,
+            "n_distinct_headline_ticker": 3,
+            "n_distinct_headlines": 2,
+        }
+    ]

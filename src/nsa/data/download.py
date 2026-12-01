@@ -56,6 +56,27 @@ def _write_manifest(raw_dir: Path, entries: list[dict]) -> None:
     os.replace(tmp, raw_dir / MANIFEST_NAME)
 
 
+def write_public_manifest(raw_dir: Path, out_path: Path) -> list[dict]:
+    """Copy MANIFEST.json to ``out_path`` keeping only reproducibility fields.
+
+    Fields: file, source, revision, sha256, bytes (no download timestamp), sorted by file, so a
+    fresh download can be verified against the committed copy.
+    """
+    entries = [
+        {
+            "file": e["file"],
+            "source": e["source_url_or_repo"],
+            "revision": e["revision"],
+            "sha256": e["sha256"],
+            "bytes": e["bytes"],
+        }
+        for e in sorted(load_manifest(raw_dir), key=lambda e: e["file"])
+    ]
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(entries, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return entries
+
+
 def _rel(raw_dir: Path, path: Path) -> str:
     return path.relative_to(raw_dir).as_posix()
 

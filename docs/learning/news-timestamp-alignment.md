@@ -22,10 +22,13 @@ to replicate. Two details make it hard: the time zone of a timestamp (a 21:00 UT
   (earlier on half days). Time zones are converted with the IANA database, so daylight saving
   is handled.
 - The audit (`nsa data tz-audit`) found that about 99% of FNSPID timestamps are date-only and
-  that the time zone of the rest cannot be identified. A reaction test showed that the stamped
-  date is the publication day.
+  that the time zone of the rest cannot be identified. A reaction test showed that, for
+  `All_external.csv`, the stamped date is the publication day (732+ timed headlines, and an
+  independent check on 11,442 date-only ones). The Nasdaq file, 100% date-only and the only
+  source in the holdout, is untested: if its stamps were ever earlier than publication, the
+  convention below would leak there.
 - So the repo uses one conservative rule (`news.date_only_convention: true`): news stamped on
-  day D feeds the first session strictly after D. It can never use a headline too early; the
+  day D feeds the first session strictly after D. It does not depend on the unknown clock time zone, and does not use a headline too early provided the stamped date is not earlier than publication; the
   price paid is losing any same-day reaction.
 
 ## Reference

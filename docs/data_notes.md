@@ -6,7 +6,7 @@ Inspected remotely at the pinned revision `bf9189c41527198897d1af3e17b1a0095279f
 
 - Size about 590 MB; 7693 CSVs at `full_history/<TICKER>.csv`, plus a `full_history/` directory
   entry and macOS junk under `__MACOSX/` (both skipped by ingestion and counted in
-  `files_skipped`).
+  `members_ignored`; `files_skipped` counts only real CSVs that could not be used).
 - Header: `date,open,high,low,close,adj close,volume` (note the space in `adj close`, renamed to
   `adj_close`).
 - Rows are in DESCENDING date order; ingestion sorts ascending. Data ends 2023-12-28; AAPL
@@ -22,8 +22,9 @@ Inspected remotely at the pinned revision `bf9189c41527198897d1af3e17b1a0095279f
 - Output: one Parquet file per ticker, `data/processed/prices/<TICKER>.parquet`, ascending by
   date, validated with `PriceSchema`.
 - Rejections are counted per reason in `PriceIngestReport` (`results/ingest_prices_report.json`),
-  each row under one reason in this order: NaN/unparseable, duplicate date (ALL rows of an
-  ambiguous duplicated date are dropped), non-positive price (or negative volume).
+  each row under one reason in the order the code applies them: duplicate date (detected on
+  parsed dates before any NaN filter; ALL rows of an ambiguous duplicated date are dropped),
+  then NaN/unparseable value, then non-positive price (or negative volume).
 
 ### Returns
 
@@ -55,5 +56,5 @@ regenerated in `reports/data_audit.md`.
 ## FNSPID news timestamps (`nsa data tz-audit`)
 
 - About 99% of FNSPID timestamps are date-only (exactly 00:00:00); only about 56k pre-holdout rows carry a time (`results/tz_audit/time_precision.csv`).
-- The time zone of the remaining timed rows is unidentifiable: the reaction test on "shares are trading higher/lower" headlines ties UTC and America/New_York (n=732, hit_rate_same 0.813 vs hit_rate_prev 0.531). The stamped date is the publication day; news stamped D feeds the first session after D to avoid look-ahead.
+- The time zone of the remaining timed rows is unidentifiable: the reaction test on "shares are trading higher/lower" headlines ties UTC and America/New_York (n=758, hit_rate_same 0.817 vs hit_rate_prev 0.531, after canonicalising tickers). For `All_external.csv` the stamped date is the publication day (the Nasdaq file, the only holdout source, is untested); news stamped D feeds the first session after D to avoid look-ahead.
 - Therefore all timestamps are treated as date-only: news stamped D feeds the first session strictly after D. `news.source_tz` is a placeholder, not evidence.

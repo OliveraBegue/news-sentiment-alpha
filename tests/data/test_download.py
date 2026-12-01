@@ -199,3 +199,17 @@ def test_hf_failure_records_nothing_and_retry_succeeds(tmp_path, monkeypatch):
     monkeypatch.setattr(dl, "hf_hub_download", _fake_hf([]))
     dl.download_fnspid(tmp_path, REV, ["Stock_news/All_external.csv"])
     assert len(_manifest(tmp_path)) == 1
+
+
+def test_write_public_manifest_keeps_reproducibility_fields(tmp_path):
+    raw = tmp_path / "raw"
+    f = raw / "sp500" / "x.csv"
+    f.parent.mkdir(parents=True)
+    f.write_bytes(b"a\n")
+    dl._record(raw, f, "owner/repo", "abc")
+    out = tmp_path / "results" / "raw_manifest.json"
+    dl.write_public_manifest(raw, out)
+    (entry,) = json.loads(out.read_text(encoding="utf-8"))
+    assert set(entry) == {"file", "source", "revision", "sha256", "bytes"}
+    assert entry["file"] == "sp500/x.csv" and entry["bytes"] == 2
+    assert entry["sha256"] == hashlib.sha256(b"a\n").hexdigest()
