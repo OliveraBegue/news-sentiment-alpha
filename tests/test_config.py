@@ -18,6 +18,9 @@ def _write_config(tmp_path: Path, **dates_override) -> Path:
     path = tmp_path / "configs" / "x.yaml"
     path.parent.mkdir()
     path.write_text(yaml.safe_dump(cfg))
+    (path.parent / "ticker_map.yaml").write_bytes(
+        (REPO_ROOT / "configs" / "ticker_map.yaml").read_bytes()
+    )
     return path
 
 
@@ -115,3 +118,29 @@ def test_invalid_timezone_rejected(field):
 def test_valid_timezones_accepted():
     cfg = NewsCfg(source_tz="Europe/Madrid", market_tz="America/New_York")
     assert cfg.source_tz == "Europe/Madrid"
+
+
+def test_gate_defaults():
+    s = load_settings()
+    assert s.gate.min_names == 100
+    assert s.gate.min_frac == 0.30
+    assert s.gate.min_holdout_months == 18
+    assert s.text.finbert_repo == "ProsusAI/finbert"
+    assert s.text.max_length == 64
+    assert s.text.batch_size == 64
+    assert s.text.finbert_revision is None
+    assert s.text.lm_dictionary_sha256 is None
+    assert s.text.repeated_headline_max_tickers == 3
+
+
+def test_config_hash_changes_with_ticker_map(tmp_path):
+    (tmp_path / "pyproject.toml").write_text("[project]\nname='x'\n")
+    cfg_dir = tmp_path / "configs"
+    cfg_dir.mkdir()
+    (cfg_dir / "default.yaml").write_text((REPO_ROOT / "configs" / "default.yaml").read_text())
+    tm = (REPO_ROOT / "configs" / "ticker_map.yaml").read_text()
+    (cfg_dir / "ticker_map.yaml").write_text(tm)
+    h1 = config_hash(load_settings(cfg_dir / "default.yaml"))
+    (cfg_dir / "ticker_map.yaml").write_text(tm + "\n# extra\nZZZ: ZZZZ\n")
+    h2 = config_hash(load_settings(cfg_dir / "default.yaml"))
+    assert h1 != h2

@@ -67,11 +67,28 @@ class Sources(_StrictModel):
     sp500_commit: str
 
 
+class GateCfg(_StrictModel):
+    min_names: int = 100
+    min_frac: float = 0.30
+    min_holdout_months: int = 18
+
+
+class TextCfg(_StrictModel):
+    finbert_repo: str = "ProsusAI/finbert"
+    finbert_revision: str | None = None
+    max_length: int = 64
+    batch_size: int = 64
+    lm_dictionary_sha256: str | None = None
+    repeated_headline_max_tickers: int = 3
+
+
 class Settings(_StrictModel):
     paths: Paths
     dates: Dates
     news: NewsCfg
     sources: Sources
+    gate: GateCfg = GateCfg()
+    text: TextCfg = TextCfg()
 
 
 def _find_repo_root(config_path: Path) -> Path:
@@ -91,10 +108,16 @@ def load_settings(path: Path | None = None) -> Settings:
 
 
 def config_hash(settings: Settings) -> str:
-    """Return a 12-char sha256 of the canonical JSON of the settings.
+    """Return a 12-char sha256 of the canonical JSON of the settings plus the ticker map.
 
-    Filesystem paths are excluded so the hash is identical across machines.
+    Filesystem paths are excluded so the hash is identical across machines. The sha256 of
+    ``configs/ticker_map.yaml`` (under ``paths.root``) is included; a missing file hashes as
+    ``"missing"``.
     """
     data = settings.model_dump(mode="json", exclude={"paths"})
+    ticker_map = settings.paths.root / "configs" / "ticker_map.yaml"
+    data["ticker_map_sha256"] = (
+        hashlib.sha256(ticker_map.read_bytes()).hexdigest() if ticker_map.is_file() else "missing"
+    )
     canonical = json.dumps(data, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:12]

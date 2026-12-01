@@ -389,7 +389,7 @@ def data_build_panel() -> None:
     cov = coverage_table(news_daily, constituents, study, dates.holdout_start, ticker_map=tmap)
     hold = holdout_coverage(news_daily, constituents, study, dates.holdout_start, ticker_map=tmap)
     by_year = coverage_by_year(news_daily, constituents, study, ticker_map=tmap)
-    thresholds = {"min_names": 100, "min_frac": 0.30, "min_holdout_months": 18}
+    thresholds = settings.gate.model_dump()
     gate = evaluate_gate(cov, hold, **thresholds)
 
     res = settings.paths.results

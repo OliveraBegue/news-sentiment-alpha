@@ -13,6 +13,8 @@ dependencies = [
     "huggingface-hub>=2.5.0",
     "matplotlib>=3.11.2",
     "numpy>=2.5.5",
+    "onnx>=1.23.2",
+    "onnxruntime>=1.32.0",
     "pandas>=2.2,<3",
     "pandas-market-calendars>=5.7.0",
     "pandera>=0.36.0",
@@ -20,6 +22,9 @@ dependencies = [
     "pydantic>=2.14.4",
     "pyyaml>=6.0.4",
     "requests>=2.34.2",
+    "tokenizers>=0.23.3",
+    "torch>=2.15.0",
+    "transformers>=5.24.1",
     "typer>=0.29.3",
     "yfinance>=1.8.0",
 ]
@@ -51,3 +56,11 @@ filterwarnings = [
     "ignore:The 'generic' unit for NumPy timedelta:DeprecationWarning",
 ]
 markers = ["slow: tests that need network access or real data (deselect with -m 'not slow')"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu" }

@@ -31,3 +31,18 @@ sources:
   fnspid_revision: bf9189c41527198897d1af3e17b1a0095279fc45
   sp500_repo: fja05680/sp500
   sp500_commit: a2430f2af0c79ddf0748e91de11bdeb1616ab5a7
+
+gate:
+  min_names: 100
+  min_frac: 0.30
+  min_holdout_months: 18
+
+text:
+  finbert_repo: ProsusAI/finbert
+  # Pinned in Task 8 (HF commit) and Task 9 (LM dictionary sha256).
+  finbert_revision: null
+  max_length: 64
+  batch_size: 64
+  lm_dictionary_sha256: null
+  # Placeholder until Task 7 measures the repeated-headline distribution.
+  repeated_headline_max_tickers: 3
