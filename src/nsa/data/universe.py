@@ -97,11 +97,14 @@ class TickerMap:
     class_separator: str
     class_variants: tuple[str, ...]
     notes: dict[str, str] = field(default_factory=dict)
+    # Canonical id -> Yahoo Finance symbol, for companies Yahoo serves under a later symbol.
+    # Accepted only with return-correlation evidence (``nsa data yahoo-aliases --propose``).
+    yahoo_aliases: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_yaml(cls, path: Path) -> TickerMap:
         raw = yaml.safe_load(Path(path).read_text(encoding="utf-8")) or {}
-        unknown = set(raw) - {"renames", "share_class_separator", "notes"}
+        unknown = set(raw) - {"renames", "share_class_separator", "notes", "yahoo_aliases"}
         if unknown:
             raise ValueError(f"{path}: unknown keys {sorted(unknown)}")
         rule = raw.get("share_class_separator") or {}
@@ -122,7 +125,8 @@ class TickerMap:
             renames[old] = new
             since[old] = entry["since"]
         notes = {str(k): str(v) for k, v in (raw.get("notes") or {}).items()}
-        tmap = cls(renames, since, sep, variants, notes)
+        aliases = {str(k): str(v) for k, v in (raw.get("yahoo_aliases") or {}).items()}
+        tmap = cls(renames, since, sep, variants, notes, aliases)
         for old in renames:  # detect cycles eagerly
             tmap._resolve(old)
         return tmap

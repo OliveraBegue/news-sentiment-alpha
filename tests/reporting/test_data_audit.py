@@ -155,6 +155,27 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
         ),
     )
     _write_csv(
+        res / "jump_flags.csv",
+        pd.DataFrame({"ticker": ["AAA", "AAA", "BBB"], "date": ["2020-01-02"] * 3}),
+    )
+    _write_csv(
+        res / "jump_reference_mismatch.csv",
+        pd.DataFrame(
+            {"ticker": ["CZR"], "n_compared": [2000], "n_flagged": [956], "flag_rate": [0.478]}
+        ),
+    )
+    _write_csv(
+        res / "jump_check_missing.csv",
+        pd.DataFrame(
+            {
+                "ticker": ["XLNX"],
+                "yahoo_symbol": ["XLNX"],
+                "reason": ["no_yahoo_data"],
+                "detail": ["empty: possibly delisted"],
+            }
+        ),
+    )
+    _write_csv(
         res / "price_extension.csv",
         pd.DataFrame(
             {
@@ -356,6 +377,8 @@ def test_render_on_fixture_results(tmp_path):
         "snapshot 2026-12-02); 1 remain truncated (not on Yahoo: XLNX)" in text
     )
     assert "on 2020-04-01 GOOGL's Yahoo close is 0.05 times FNSPID's" in text
+    assert "flags 3 days in 2 tickers" in text and "CZR (47.8% of 2,000 days)" in text
+    assert "1 tickers returned nothing from Yahoo" in text
     # Yahoo snapshot files collapse to one manifest row per snapshot.
     assert "`yahoo/2026-12-02/*.parquet` (2 files)" in text and "GOOGL.parquet" not in text
 

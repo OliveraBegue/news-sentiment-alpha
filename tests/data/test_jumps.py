@@ -8,9 +8,13 @@ import pytest
 
 from nsa.data.jumps import (
     JUMP_COLUMNS,
+    MISMATCH_COLUMNS,
+    compared_days,
     fetch_reference,
+    fetch_reference_slow,
     jump_flags,
     missing_on_reference,
+    split_reference_mismatch,
     yahoo_symbol,
 )
 from nsa.data.loaders import load_returns
@@ -167,15 +171,22 @@ def test_jump_check_command(tmp_path, monkeypatch):
         return real(kept, start, end) if kept else _price_frame("BBB", [])
 
     monkeypatch.setattr(nsa.data.prices, "fetch_yfinance", fake)
-    result = CliRunner().invoke(app, ["data", "jump-check", "--pause", "0"])
+    result = CliRunner().invoke(app, ["data", "jump-check", "--pause", "0", "--slow-pause", "0"])
     assert result.exit_code == 0, result.output
     flags = pd.read_csv(root / "results" / "jump_flags.csv")
     assert flags["ticker"].tolist() == ["AAA"] and flags["date"].tolist() == ["2021-12-30"]
     assert flags["likely_split_k"].tolist() == [2]
     missing = pd.read_csv(root / "results" / "jump_check_missing.csv")
     assert missing.to_dict("records") == [
-        {"ticker": "BBB", "yahoo_symbol": "BBB", "reason": "no_yahoo_data"}
+        {
+            "ticker": "BBB",
+            "yahoo_symbol": "BBB",
+            "reason": "no_yahoo_data",
+            "detail": "empty: no rows",
+        }
     ]
+    mismatch = pd.read_csv(root / "results" / "jump_reference_mismatch.csv")
+    assert mismatch.empty and list(mismatch.columns) == MISMATCH_COLUMNS
     assert (root / "results" / "jump_flags.csv.meta.json").is_file()
     assert seen[0] == ["AAA", "BBB"] and seen[-1] == ["BBB"]
 
@@ -304,3 +315,169 @@ def test_vendor_splices_command(tmp_path, monkeypatch):
         {"splice_date": "2021-12-30", "n_returns": 2, "n_abs_gt_10pct": 1, "prev_n_abs_gt_10pct": 0}
     ]
     assert out["n_files"].tolist() == [2]
+
+
+# --------------------------------------------------------------------------- reference mismatch
+
+
+def test_reference_mismatch_drops_flags_of_mass_flagged_ticker():
+    n = 40
+    dates = list(pd.bdate_range("2020-01-02", periods=n).strftime("%Y-%m-%d"))
+    rng = np.random.default_rng(0)
+
+    def frame(stem, rets):
+        df = _price_frame(stem, dates)
+        df["adj_close"] = df["close"] = 100 * np.exp(np.cumsum(rets))
+        return df
+
+    base = rng.normal(0, 0.01, n)
+    other = rng.normal(0, 0.03, n)  # another company: most days differ by > 1%
+    split = base.copy()
+    split[20] -= np.log(2)  # one genuine unadjusted split
+    local = pd.concat([frame("AAA", base), frame("BBB", split)], ignore_index=True)
+    ref = pd.concat([frame("AAA", other), frame("BBB", base)], ignore_index=True)
+    flags = jump_flags(local, ref)
+    n_cmp = compared_days(local, ref)
+    assert n_cmp["AAA"] == n_cmp["BBB"] >= 30  # holidays in bdate_range are gaps
+    kept, mismatch = split_reference_mismatch(flags, n_cmp)
+    assert list(mismatch.columns) == MISMATCH_COLUMNS
+    assert mismatch["ticker"].tolist() == ["AAA"]
+    row = mismatch.iloc[0]
+    assert (
+        row["flag_rate"] == pytest.approx(row["n_flagged"] / n_cmp["AAA"])
+        and row["flag_rate"] > 0.05
+    )
+    assert kept["ticker"].tolist() == ["BBB"] and kept["likely_split_k"].tolist() == [2]
+
+
+def test_reference_mismatch_needs_rate_above_threshold_and_min_flags():
+    flags = pd.DataFrame({"ticker": ["A"] * 5 + ["B"] * 2 + ["C"] * 5})
+    n_cmp = pd.Series({"A": 100, "B": 10, "C": 200})  # A 5%, B 20% but 2 flags, C 2.5%
+    kept, mismatch = split_reference_mismatch(flags, n_cmp)
+    assert mismatch.empty and len(kept) == 12
+    kept, mismatch = split_reference_mismatch(flags, pd.Series({"A": 99, "B": 10, "C": 200}))
+    assert mismatch["ticker"].tolist() == ["A"]  # 5/99 > 5%
+
+
+# --------------------------------------------------------------------------- slow second pass
+
+
+def test_fetch_reference_slow_recovers_throttled_symbol_and_records_reasons():
+    calls: list[list[str]] = []
+    waits: list[float] = []
+    answers = {"B": [False, False, False, True]}  # empty 3 times (throttled), then data
+
+    def fake(symbols, start, end):
+        calls.append(list(symbols))
+        frames = []
+        for s in symbols:
+            if s == "BAD":
+                raise RuntimeError("boom\nsecond line")
+            if s == "GONE":
+                continue
+            seq = answers.get(s)
+            if seq is not None and not seq.pop(0):
+                continue
+            frames.append(_px(s, [1.0, 2.0]))
+        return pd.concat(frames, ignore_index=True) if frames else _px("X", [])
+
+    out, reasons = fetch_reference_slow(
+        ["BAD", "A", "B", "GONE"],
+        date(2020, 1, 1),
+        date(2020, 1, 10),
+        fetch=fake,
+        chunk_size=4,
+        pause=0,
+        slow_pause=5.0,
+        slow_retries=1,
+        sleep=waits.append,
+        explain=lambda s: "possibly delisted" if s == "GONE" else None,
+    )
+    assert sorted(out["ticker_raw"].unique()) == ["A", "B"]  # B recovered by the slow pass
+    assert reasons == {
+        "BAD": "error: RuntimeError: boom second line",
+        "GONE": "empty: possibly delisted",
+    }
+    assert ["B"] in calls[-6:] and waits[-2:] == [5.0, 10.0]  # one symbol at a time, backoff
+
+
+# --------------------------------------------------------------------------- yahoo aliases
+
+
+def _walk(stem: str, rets: np.ndarray, dates: list[str]) -> pd.DataFrame:
+    df = _price_frame(stem, dates)
+    df["adj_close"] = df["close"] = 50 * np.exp(np.cumsum(rets))
+    return df
+
+
+def test_alias_accepted_only_with_high_correlation_and_enough_days():
+    from nsa.data.jumps import alias_evidence, alias_yaml
+
+    dates = list(pd.bdate_range("2019-01-02", periods=120).strftime("%Y-%m-%d"))
+    rng = np.random.default_rng(1)
+    r = rng.normal(0, 0.015, len(dates))
+    fnspid = _walk("ANTM", r, dates)
+    same = _walk("ANTM", r + rng.normal(0, 0.0005, len(dates)), dates)  # renamed: ELV
+    reused = _walk("ANTM", rng.normal(0, 0.015, len(dates)), dates)  # another company
+    ok = alias_evidence(fnspid, same)
+    assert ok["accepted"] and ok["corr"] > 0.99 and ok["n_overlap"] >= 60
+    bad = alias_evidence(fnspid, reused)
+    assert not bad["accepted"] and bad["corr"] < 0.5
+    short = alias_evidence(fnspid.iloc[:40], same.iloc[:40])  # too few common days
+    assert short["corr"] > 0.99 and not short["accepted"]
+    none = alias_evidence(fnspid, same.iloc[0:0])
+    assert none["n_overlap"] == 0 and not none["accepted"]
+    # vendor splice dates are left out of the comparison
+    spliced = fnspid.copy()
+    spliced.loc[60:, ["close", "adj_close"]] *= 0.25
+    day = spliced["date"].iloc[60].date()
+    assert not alias_evidence(spliced, same)["accepted"]
+    assert alias_evidence(spliced, same, exclude_dates=[day])["accepted"]
+    rows = pd.DataFrame([{**ok, "ticker": "ANTM", "yahoo_symbol": "ELV"}])
+    rows = pd.concat(
+        [rows, pd.DataFrame([{**bad, "ticker": "TT", "yahoo_symbol": "TT"}])], ignore_index=True
+    )
+    text = alias_yaml(rows, date(2026, 12, 2))
+    assert text.splitlines()[1] == "  ANTM: ELV" and "TT" not in text
+    assert text.startswith(f"  # corr {ok['corr']:.4f} on {ok['n_overlap']} days ")
+
+
+def test_ticker_map_reads_yahoo_aliases(tmp_path):
+    from nsa.data.universe import TickerMap
+
+    p = tmp_path / "tm.yaml"
+    p.write_text("renames: []\nyahoo_aliases:\n  # corr 0.999 on 2000 days\n  ANTM: ELV\n")
+    tm = TickerMap.from_yaml(p)
+    assert tm.yahoo_aliases == {"ANTM": "ELV"}
+    assert yahoo_symbol("ANTM", tm.yahoo_aliases) == "ELV" and yahoo_symbol("BRK.B") == "BRK-B"
+
+
+def test_yahoo_aliases_propose_command(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    import nsa.data.jumps
+    import nsa.data.prices
+    from nsa.cli import app
+
+    root = _cli_with_members(tmp_path, monkeypatch, ["AAA", "BBB"])
+    dates = list(pd.bdate_range("2021-06-01", "2021-12-31").strftime("%Y-%m-%d"))
+    rng = np.random.default_rng(2)
+    r = rng.normal(0, 0.015, len(dates))
+    pdir = root / "data" / "processed" / "prices"
+    _walk("AAA", r, dates).to_parquet(pdir / "AAA.parquet", index=False)
+    _walk("BBB", r, dates).to_parquet(pdir / "BBB.parquet", index=False)
+    yahoo = {"NEWA": _walk("NEWA", r, dates), "NEWB": _walk("NEWB", -r, dates)}
+
+    def fake(tickers, start, end):
+        assert end < date(2022, 1, 1)
+        frames = [yahoo[t] for t in tickers if t in yahoo]
+        return pd.concat(frames, ignore_index=True) if frames else _price_frame("X", [])
+
+    monkeypatch.setattr(nsa.data.prices, "fetch_yfinance", fake)
+    monkeypatch.setattr(nsa.data.jumps, "ALIAS_CANDIDATES", {"AAA": ["NEWA"]})
+    args = ["data", "yahoo-aliases", "--propose", "--slow-pause", "0", "--candidate", "BBB=NEWB"]
+    result = CliRunner().invoke(app, args)
+    assert result.exit_code == 0, result.output
+    out = pd.read_csv(root / "results" / "yahoo_alias_candidates.csv").set_index("ticker")
+    assert out.loc["AAA", "accepted"] and not out.loc["BBB", "accepted"]
+    assert "  AAA: NEWA" in result.output and "BBB: NEWB" not in result.output

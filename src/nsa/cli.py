@@ -425,11 +425,17 @@ def data_jump_check(
     ] = None,
     chunk_size: Annotated[int, typer.Option(help="Yahoo symbols per request chunk.")] = 25,
     pause: Annotated[float, typer.Option(help="Seconds between Yahoo request chunks.")] = 2.0,
+    slow_pause: Annotated[
+        float, typer.Option(help="Base wait (s) of the one-symbol second pass for empty symbols.")
+    ] = 8.0,
 ) -> None:
     """Compare FNSPID close-to-close returns with Yahoo for every development member plus FAANG,
     from one year before dev_start to the day before the holdout (foreign listing segments
-    excluded). Writes jump_flags.csv (days differing by more than 1%, with the likely split
-    ratio) and jump_check_missing.csv (tickers Yahoo did not return)."""
+    excluded; accepted `yahoo_aliases` used). Writes jump_flags.csv (days differing by more than
+    1%, with the likely split ratio), jump_reference_mismatch.csv (tickers whose flagged share
+    of compared days exceeds 5%: Yahoo serves another company; their flags are NOT written) and
+    jump_check_missing.csv (tickers Yahoo did not return after a slow second pass, with the
+    reason)."""
     import random
     from datetime import timedelta
 
@@ -438,8 +444,15 @@ def data_jump_check(
     from nsa.artifacts import write_artifact
     from nsa.config import load_settings
     from nsa.data import prices as prices_mod
-    from nsa.data.jumps import fetch_reference, jump_flags, missing_on_reference, yahoo_symbol
-    from nsa.data.loaders import load_prices, load_returns
+    from nsa.data.jumps import (
+        compared_days,
+        fetch_reference_slow,
+        jump_flags,
+        missing_on_reference,
+        split_reference_mismatch,
+        yahoo_symbol,
+    )
+    from nsa.data.loaders import load_prices, load_returns, ticker_map
 
     settings = load_settings()
     if limit is not None and out_dir is None:
@@ -464,41 +477,48 @@ def data_jump_check(
     )
     local = local[keep & (local["date"] >= pd.Timestamp(start))]
     local = local.assign(ticker_raw=local["ticker"]).drop(columns=["ticker", "source"])
-    canon_of = {yahoo_symbol(t): t for t in sorted(local["ticker_raw"].unique())}
-    ref, failed = fetch_reference(
+    aliases = ticker_map(settings).yahoo_aliases
+    canon_of = {yahoo_symbol(t, aliases): t for t in sorted(local["ticker_raw"].unique())}
+    ref, reasons = fetch_reference_slow(
         list(canon_of),
         start,
         end,
         fetch=prices_mod.fetch_yfinance,
         chunk_size=chunk_size,
         pause=pause,
+        slow_pause=slow_pause,
     )
     ref = guard.check(ref.assign(ticker_raw=ref["ticker_raw"].map(canon_of)))
-    flags = jump_flags(local, ref)
-    failed_canon = {canon_of[s] for s in failed}
-    missing = pd.DataFrame(
-        [
-            {
-                "ticker": t,
-                "yahoo_symbol": yahoo_symbol(t),
-                "reason": "fetch_failed" if t in failed_canon else "no_yahoo_data",
-            }
-            for t in missing_on_reference(local, ref)
-        ],
-        columns=["ticker", "yahoo_symbol", "reason"],
-    )
+    all_flags = jump_flags(local, ref)
+    flags, mismatch = split_reference_mismatch(all_flags, compared_days(local, ref))
+    rows = []
+    for t in missing_on_reference(local, ref):
+        why = reasons.get(yahoo_symbol(t, aliases), "empty: no rows in the window")
+        kind = "fetch_failed" if why.startswith("error") else "no_yahoo_data"
+        rows.append(
+            {"ticker": t, "yahoo_symbol": yahoo_symbol(t, aliases), "reason": kind, "detail": why}
+        )
+    missing = pd.DataFrame(rows, columns=["ticker", "yahoo_symbol", "reason", "detail"])
+    n_failed = int((missing["reason"] == "fetch_failed").sum())
     path = write_artifact(flags, out / "jump_flags.csv", settings)
     mpath = write_artifact(missing, out / "jump_check_missing.csv", settings)
+    xpath = write_artifact(mismatch, out / "jump_reference_mismatch.csv", settings)
     n_split = int(flags["likely_split_k"].notna().sum())
     typer.echo(
         f"tickers={len(canon_of)} compared={len(canon_of) - len(missing)} "
-        f"missing_on_yahoo={len(missing) - len(failed_canon)} fetch_failed={len(failed_canon)} "
+        f"missing_on_yahoo={len(missing) - n_failed} fetch_failed={n_failed} "
+        f"reference_mismatch={len(mismatch)} "
         f"flagged_days={len(flags)} tickers_flagged={flags['ticker'].nunique()} "
         f"likely_splits={n_split}"
     )
+    if len(mismatch):
+        typer.echo(
+            "reference mismatch (flags dropped): "
+            + ", ".join(f"{r.ticker} {r.flag_rate:.1%}" for r in mismatch.itertuples())
+        )
     if len(missing):
         typer.echo(f"missing: {', '.join(missing['ticker'])}")
-    typer.echo(f"wrote {path} and {mpath}")
+    typer.echo(f"wrote {path}, {mpath} and {xpath}")
 
 
 @data_app.command("extend-prices")
@@ -506,6 +526,9 @@ def data_extend_prices(
     ctx: typer.Context,
     chunk_size: Annotated[int, typer.Option(help="Yahoo symbols per request chunk.")] = 25,
     pause: Annotated[float, typer.Option(help="Seconds between Yahoo request chunks.")] = 2.0,
+    slow_pause: Annotated[
+        float, typer.Option(help="Base wait (s) of the one-symbol second pass for empty symbols.")
+    ] = 8.0,
 ) -> None:
     """Extend truncated FNSPID price files with Yahoo (auto_adjust=False) up to the day before
     the holdout, for development members whose membership outlives their file, plus FAANG.
@@ -518,7 +541,9 @@ def data_extend_prices(
     settings = load_settings()
     guard = _holdout_guard(ctx, settings, truncate=True)
     truncated = find_truncated(settings, guard)
-    rep = extend_prices(truncated, settings, guard, chunk_size=chunk_size, pause=pause)
+    rep = extend_prices(
+        truncated, settings, guard, chunk_size=chunk_size, pause=pause, slow_pause=slow_pause
+    )
     per = rep.per_ticker
     typer.echo(
         f"truncated={len(truncated)} candidates={rep.n_candidates} extended={rep.n_extended} "
@@ -529,7 +554,117 @@ def data_extend_prices(
         typer.echo(f"missing on yahoo: {', '.join(rep.missing_on_yahoo)}")
     if rep.fetch_failed:
         typer.echo(f"fetch failed: {', '.join(rep.fetch_failed)}")
+    if rep.sha_changed:
+        typer.echo(
+            "WARNING: re-downloaded Yahoo snapshots differ from the committed "
+            f"results/raw_manifest.json: {', '.join(rep.sha_changed)}",
+            err=True,
+        )
     typer.echo(f"wrote {settings.paths.results / 'price_extension.csv'}")
+
+
+@data_app.command("yahoo-aliases")
+def data_yahoo_aliases(
+    ctx: typer.Context,
+    propose: Annotated[
+        bool, typer.Option("--propose", help="Fetch candidates and measure the evidence.")
+    ] = False,
+    candidate: Annotated[
+        list[str] | None,
+        typer.Option("--candidate", help="Extra candidate TICKER=SYMBOL (repeatable)."),
+    ] = None,
+    slow_pause: Annotated[
+        float, typer.Option(help="Base wait (s) of the one-symbol second pass for empty symbols.")
+    ] = 8.0,
+) -> None:
+    """Without --propose, list the accepted `yahoo_aliases` of configs/ticker_map.yaml.
+
+    With --propose, measure each candidate alias (built-in list for renamed companies, old
+    symbols from the ticker-map renames of tickers missing on Yahoo, and --candidate): the
+    correlation of FNSPID and Yahoo close-to-close returns on common valid pre-holdout days
+    (vendor splice dates excluded). Accepted only with >= 60 days and corr > 0.99. Writes
+    results/yahoo_alias_candidates.csv and prints YAML entries (with the evidence as a comment)
+    for the accepted ones; copying them into ticker_map.yaml is a manual, reviewed step."""
+    from datetime import date, timedelta
+
+    import pandas as pd
+
+    from nsa.artifacts import write_artifact
+    from nsa.config import load_settings
+    from nsa.data import prices as prices_mod
+    from nsa.data.jumps import (
+        ALIAS_CANDIDATES,
+        ALIAS_COLUMNS,
+        alias_evidence,
+        alias_yaml,
+        fetch_reference_slow,
+    )
+    from nsa.data.loaders import load_prices, price_files, prices_dir, ticker_map
+
+    settings = load_settings()
+    tmap = ticker_map(settings)
+    if not propose:
+        for t, sym in sorted(tmap.yahoo_aliases.items()):
+            typer.echo(f"{t}: {sym}")
+        return
+    pairs: dict[tuple[str, str], str] = {}
+    for t, syms in ALIAS_CANDIDATES.items():
+        for sym in syms:
+            pairs[(t, sym)] = "built-in candidate"
+    missing: set[str] = set()
+    for name, col in [("jump_check_missing.csv", "ticker"), ("price_extension.csv", "ticker")]:
+        path = settings.paths.results / name
+        if path.is_file():
+            df = pd.read_csv(path, comment="#")
+            if "status" in df.columns:
+                df = df[df["status"].isin(["missing_on_yahoo", "fetch_failed"])]
+            missing |= set(df[col])
+    for old, new in tmap.renames.items():
+        canon = tmap.canonical(new, date.min)
+        if canon in missing:
+            pairs.setdefault((canon, old.replace(".", "-")), "ticker-map rename")
+    for item in candidate or []:
+        t, _, sym = item.partition("=")
+        if not t or not sym:
+            raise typer.BadParameter(f"expected TICKER=SYMBOL, got {item!r}")
+        pairs[(tmap.canonical(t, date.min), sym.strip().upper())] = "--candidate"
+    priced = {tmap.canonical(s, date.min) for s in price_files(prices_dir(settings))}
+    start = settings.dates.dev_start - timedelta(days=365)
+    end = settings.dates.holdout_start - timedelta(days=1)
+    guard = _holdout_guard(ctx, settings, truncate=True)
+    tickers = sorted({t for t, _ in pairs} & priced)
+    local = load_prices(tickers, settings, guard, truncate=True, include_extensions=False)
+    local = local[local["date"] >= pd.Timestamp(start)]
+    symbols = sorted({sym for _, sym in pairs})
+    ref, reasons = fetch_reference_slow(
+        symbols, start, end, fetch=prices_mod.fetch_yfinance, slow_pause=slow_pause
+    )
+    ref = guard.check(ref)
+    rows = []
+    for (t, sym), source in sorted(pairs.items()):
+        row = {"ticker": t, "yahoo_symbol": sym, "note": source}
+        if t not in priced:
+            row.update(n_overlap=0, accepted=False, note=f"{source}; no FNSPID price file")
+        else:
+            mine = local[local["ticker"] == t].drop(columns=["ticker", "source"])
+            theirs = ref[ref["ticker_raw"] == sym]
+            row.update(
+                alias_evidence(
+                    mine.assign(ticker_raw=t),
+                    theirs.assign(ticker_raw=t),
+                    exclude_dates=settings.prices.vendor_splice_dates,
+                )
+            )
+            if sym in reasons:
+                row["note"] = f"{source}; yahoo {reasons[sym]}"
+        rows.append(row)
+    out = pd.DataFrame(rows, columns=ALIAS_COLUMNS)
+    out["n_overlap"] = out["n_overlap"].fillna(0).astype("int64")
+    path = write_artifact(out, settings.paths.results / "yahoo_alias_candidates.csv", settings)
+    typer.echo(out.to_string(index=False))
+    typer.echo(f"wrote {path}")
+    typer.echo("accepted (paste under yahoo_aliases: in configs/ticker_map.yaml):")
+    typer.echo(alias_yaml(out, date.today()) or "  (none)")
 
 
 @data_app.command("tz-audit")
@@ -562,7 +697,8 @@ def data_tz_audit(
     con = duckdb.connect()
     timed = con.sql(f"SELECT * FROM ({src}) WHERE ts_source != date_trunc('day', ts_source)").df()
     con.close()
-    prices = loaders.load_prices(None, settings, guard, truncate=True)
+    # Returns with every validity rule (joins, jump flags, vendor splices), pre-holdout.
+    returns = loaders.load_returns(None, settings, guard, truncate=True)
     out = settings.paths.results / "tz_audit"
     out.mkdir(parents=True, exist_ok=True)
     precision.to_csv(out / "time_precision.csv", index=False)
@@ -571,7 +707,7 @@ def data_tz_audit(
     by_pub[by_pub.sum().nlargest(30).index].to_csv(out / "hour_histogram_by_publisher.csv")
     result = reaction_test(
         timed,
-        prices,
+        returns,
         tzs,
         cutoff=settings.news.cutoff,
         market_tz=settings.news.market_tz,

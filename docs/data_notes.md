@@ -94,10 +94,16 @@ and FB/META (2020-07-02). FNSPID stays the primary source; Yahoo fills the rest 
   revision = snapshot date in `data/raw/MANIFEST.json` and `results/raw_manifest.json`. A later
   run reuses the latest snapshot whose sha256 still matches, with no network, so the extension
   is reproducible; Yahoo itself is not versioned, so a fresh download may differ.
+- A pinned snapshot is reused only if it starts no later than the session after the FNSPID last
+  day (otherwise it is fetched again). When a re-download's sha256 differs from the symbol's
+  latest entry in the committed `results/raw_manifest.json`, `extend-prices` warns and names the
+  ticker: Yahoo revised its history (or the alias changed), so the extension is no longer the
+  committed one. Truncated files that did not need extending are listed as `not_needed`.
 - The rows strictly after the FNSPID last day go to `data/processed/prices_ext/<stem>.parquet`
   (same `ticker_raw` as the FNSPID file); `data/processed/prices/` is never modified.
   `load_prices` appends them with `source = "yahoo"` (FNSPID rows: `fnspid`); FNSPID wins on any
-  overlap. `include_extensions=False` gives FNSPID only (the crosschecks, jump check and vendor
+  overlap (extension rows on or before the file's last pre-holdout date are dropped; an
+  extension left empty raises). `include_extensions=False` gives FNSPID only (the crosschecks, jump check and vendor
   splice count use that).
 - 97 of 135 files were extended (38,025 rows, all to 2021-12-31; snapshot 2026-12-02), including
   GOOGL, NFLX and META, so all five FAANG cover 2017-08..2021-12 completely. 38 symbols return
@@ -140,6 +146,32 @@ before `dev_start` to the day before the holdout, against Yahoo. Days where the 
 returns differ by more than 1% go to `results/jump_flags.csv`; `load_returns` marks them invalid
 by default. Tickers Yahoo does not return are listed in `results/jump_check_missing.csv`;
 crosscheck-members matches price files by canonical id (the `FB` file serves META).
+
+- **Reference mismatch.** A ticker with more than 5% of its compared days flagged (and at least
+  5 flagged days, so one genuine split in a short overlap does not count) is compared against a
+  different security: Yahoo reused the symbol or serves the merged company (first full run: CZR
+  956, TT 888, AMCR 475 flagged days). Such tickers go to `results/jump_reference_mismatch.csv`
+  (n compared, n flagged, rate) and their flags are NOT written to `jump_flags.csv`, so they
+  never delete valid data. Their returns then have no Yahoo check.
+- **Slow second pass.** yfinance answers throttled requests with an empty frame ("Data doesn't
+  exist for startDate"), which looks like a missing symbol (EA, BK, K... in the first run).
+  Every symbol still empty after the chunked pass is asked again alone, with a growing wait
+  (`--slow-pause`, 8 s then 16 s). `jump_check_missing.csv` and `price_extension.csv` record
+  the reason per ticker (`empty: <yfinance text>` or `error: <exception>`).
+- **Yahoo aliases.** Companies Yahoo serves under a later symbol (ANTM -> ELV, ...) are looked
+  up through `yahoo_aliases:` in `configs/ticker_map.yaml` (canonical id -> Yahoo symbol; part
+  of the config hash). `nsa data yahoo-aliases --propose` measures each candidate (a built-in
+  list of renames, old symbols of ticker-map renames of tickers missing on Yahoo, and
+  `--candidate T=SYM`): the Pearson correlation of FNSPID and Yahoo close-to-close returns on
+  common valid pre-holdout days, vendor splice dates excluded
+  (`results/yahoo_alias_candidates.csv`). An alias is accepted only with at least 60 such days
+  and a correlation above 0.99, and is copied into the map by hand with that evidence as a YAML
+  comment. A reused symbol (another company) fails the test by construction.
+- **One validity rule.** Returns used as data come from `load_returns`, or from `daily_returns`
+  output passed through `loaders.apply_return_validity` (source joins, jump flags, vendor
+  splice dates). The tz-audit reaction test uses `load_returns`, so an invalid return counts as
+  missing there. Only diagnostics of the raw files (jump check, crosschecks, splice counts) use
+  unvalidated returns.
 
 ## FNSPID news timestamps (`nsa data tz-audit`)
 

@@ -71,6 +71,9 @@ REQUIRED_ARTIFACTS = [
     "megacap_news_by_source.csv",
     "vendor_splices.csv",
     "price_extension.csv",
+    "jump_flags.csv",
+    "jump_reference_mismatch.csv",
+    "jump_check_missing.csv",
 ]
 FIG_NAMES = {
     "by_year": "news_rows_by_year_source.png",
@@ -873,6 +876,27 @@ def render_data_audit(
         "universe and could add survivorship bias; on eligible members the two sources agree "
         "closely. Because single days can disagree, Plan 2 adds a split/jump check (flag days "
         "where the two sources' returns differ by more than 1%) before any return is used."
+    )
+    w("")
+    flags = pd.read_csv(res / "jump_flags.csv", comment="#")
+    mism = pd.read_csv(res / "jump_reference_mismatch.csv", comment="#")
+    jmiss = pd.read_csv(res / "jump_check_missing.csv", comment="#")
+    mism_s = ", ".join(
+        f"{r.ticker} ({_pct(r.flag_rate)} of {_n(r.n_compared)} days)"
+        for r in mism.itertuples(index=False)
+    )
+    w(
+        f"**Jump check.** `nsa data jump-check` flags {_n(len(flags))} days in "
+        f"{_n(flags['ticker'].nunique())} tickers where FNSPID and Yahoo close-to-close returns "
+        "differ by more than 1% (`results/jump_flags.csv`); `load_returns` marks them invalid. "
+        f"{_n(len(mism))} tickers are reference mismatches, more than 5% of compared days "
+        "flagged, i.e. Yahoo serves another or a merged company under the symbol"
+        + (f": {mism_s}" if len(mism) else "")
+        + ". Their flags are not applied (`results/jump_reference_mismatch.csv`). "
+        f"{_n(len(jmiss))} tickers returned nothing from Yahoo even after a slow one-symbol "
+        "second pass (`results/jump_check_missing.csv`, with yfinance's reason); their returns "
+        "have no Yahoo check. Accepted Yahoo symbol aliases (renamed companies) need a return "
+        "correlation above 0.99 on at least 60 common days (`nsa data yahoo-aliases`)."
     )
     w("")
 

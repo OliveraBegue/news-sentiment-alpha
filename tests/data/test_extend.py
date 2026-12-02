@@ -134,6 +134,9 @@ def test_extension_records_manifest_and_artifact(tmp_path):
     assert a.loc["AAA", "overlap_date"] == "2020-07-02"
     assert a.loc["AAA", "adj_close_ratio"] == pytest.approx(50.5 / 104.5)
     assert a.loc["GOOGL", "status"] == "missing_on_yahoo"
+    assert a.loc["GOOGL", "detail"] == "empty: no rows"
+    assert a.loc["BBB", "status"] == "not_needed"  # truncated, membership ended first
+    assert a.loc["BBB", "n_rows_added"] == 0
 
 
 def test_fnspid_wins_on_overlap(tmp_path):
@@ -181,7 +184,9 @@ def test_snapshot_reused_when_sha_matches(tmp_path):
     # a corrupted snapshot (sha mismatch) is downloaded again under the new date
     snap = s.paths.raw / "yahoo" / "2026-12-02" / "AAA.parquet"
     snap.write_bytes(snap.read_bytes() + b"x")
-    rep = extend_prices(trunc, s, snapshot=date(2026, 12, 9), **kw)
+    with pytest.warns(UserWarning, match="sha256 different from the committed"):
+        rep = extend_prices(trunc, s, snapshot=date(2026, 12, 9), **kw)
+    assert rep.sha_changed == ["AAA"]  # Yahoo's bars changed since the committed manifest
     assert "AAA" in [sym for syms, _, _ in fake.calls for sym in syms][n_calls:]
     assert rep.per_ticker.set_index("ticker").loc["AAA", "snapshot"] == "2026-12-09"
     assert (s.paths.raw / "yahoo" / "2026-12-09" / "AAA.parquet").is_file()
@@ -258,3 +263,73 @@ def test_vendor_splice_dates_do_not_invalidate_yahoo_rows(tmp_path):
     r = r.set_index(["ticker", "date"])
     assert r.loc[("AAA", pd.Timestamp(splice)), "ret_cc_valid"]  # a Yahoo row: no FNSPID splice
     assert not r.loc[("AAA", pd.Timestamp("2020-07-06")), "ret_cc_valid"]  # the join
+
+
+def test_snapshot_refetched_when_it_starts_too_late(tmp_path):
+    s = _repo(tmp_path)
+    trunc = find_truncated(s, guard_from_settings(s))
+    late = _px("AAA", ["2020-07-08", "2021-12-31"], base=50.0)  # misses 07-02 and 07-06
+    dl.save_yahoo_snapshot(s.paths.raw, "AAA", late, date(2026, 12, 1))
+    fake = FakeYahoo({"AAA": _yahoo_aaa()})
+    rep = extend_prices(
+        trunc, s, snapshot=date(2026, 12, 2), fetch=fake, pause=0, sleep=lambda x: None
+    )
+    assert "AAA" in [sym for syms, _, _ in fake.calls for sym in syms]
+    row = rep.per_ticker.set_index("ticker").loc["AAA"]
+    assert row["snapshot"] == "2026-12-02" and row["join_date"] == "2020-07-06"
+
+
+def test_yahoo_alias_used_for_fetch(tmp_path):
+    s = _repo(tmp_path)
+    tm = s.paths.root / "configs" / "ticker_map.yaml"
+    tm.write_text(tm.read_text(encoding="utf-8") + "yahoo_aliases:\n  AAA: AAA2\n")
+    fake = FakeYahoo({"AAA2": _yahoo_aaa()})
+    rep = extend_prices(
+        find_truncated(s, guard_from_settings(s)), s, snapshot=date(2026, 12, 2), fetch=fake,
+        pause=0, sleep=lambda x: None,
+    )  # fmt: skip
+    row = rep.per_ticker.set_index("ticker").loc["AAA"]
+    assert row["yahoo_symbol"] == "AAA2" and row["status"] == "extended"
+    assert (s.paths.raw / "yahoo" / "2026-12-02" / "AAA2.parquet").is_file()
+    ext = pd.read_parquet(s.paths.processed / "prices_ext" / "AAA.parquet")
+    assert set(ext["ticker_raw"]) == {"AAA"}
+
+
+def test_fully_overlapped_extension_raises(tmp_path):
+    s = _repo(tmp_path)
+    _write(s, "prices_ext", {"AAA": _px("AAA", FNSPID_AAA[-2:], base=7.0)})  # nothing new
+    with pytest.raises(ValueError, match="re-run `nsa data extend-prices`"):
+        load_prices(["AAA"], s, guard_from_settings(s))
+
+
+def test_overlap_cut_uses_pre_holdout_fnspid_end(tmp_path):
+    s = _repo(tmp_path)
+    fn = _px("AAA", [*FNSPID_AAA, "2022-01-03"], base=100.0)  # a stray holdout row
+    _write(s, "prices", {"AAA": fn})
+    _write(s, "prices_ext", {"AAA": _px("AAA", YAHOO_AAA[1:], base=7.0)})
+    px = load_prices(["AAA"], s, guard_from_settings(s), truncate=True)
+    assert px.loc[px["source"] == "yahoo", "date"].min() == pd.Timestamp("2020-07-06")
+
+
+def test_apply_return_validity_is_the_single_rule_set(tmp_path):
+    from nsa.data.loaders import apply_return_validity
+    from nsa.data.prices import daily_returns, sessions_covering
+
+    from .test_loaders import _write_jump_flags
+
+    s = _repo(tmp_path)
+    s = s.model_copy(
+        update={"prices": s.prices.model_copy(update={"vendor_splice_dates": [date(2020, 6, 30)]})}
+    )
+    _write_jump_flags(s, [("AAA", "2020-07-01")])
+    px = pd.concat(
+        [_px("AAA", FNSPID_AAA).assign(source="fnspid"),
+         _px("AAA", YAHOO_AAA[1:]).assign(source="yahoo")],
+        ignore_index=True,
+    )  # fmt: skip
+    rets = daily_returns(px, sessions_covering(px)).assign(source=px["source"], ticker="AAA")
+    out = apply_return_validity(rets, s).set_index("date")["ret_cc_valid"]
+    bad = {"2020-06-26", "2020-06-30", "2020-07-01", "2020-07-06"}  # first, splice, flag, join
+    assert {d.date().isoformat() for d in out.index[~out]} == bad
+    loaded = load_returns(["AAA"], s, guard_from_settings(s)).set_index("date")["ret_cc_valid"]
+    assert loaded.loc[pd.Timestamp("2020-07-01")] == out.loc[pd.Timestamp("2020-07-01")]

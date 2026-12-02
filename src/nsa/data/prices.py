@@ -211,12 +211,27 @@ def price_rejects(zip_path: Path) -> pd.DataFrame:
     return out[cols]
 
 
+# Last yfinance error text per symbol that came back empty (see :func:`yfinance_error`).
+_YF_ERRORS: dict[str, str] = {}
+
+
+def yfinance_error(symbol: str) -> str | None:
+    """yfinance's error text for ``symbol`` from the last :func:`fetch_yfinance` call that
+    returned nothing for it (e.g. "possibly delisted; no timezone found"), else None."""
+    return _YF_ERRORS.get(symbol)
+
+
 def fetch_yfinance(tickers: list[str], start: date, end: date) -> pd.DataFrame:
-    """Download daily bars from yfinance with ``auto_adjust=False``; ``end`` is inclusive."""
+    """Download daily bars from yfinance with ``auto_adjust=False``; ``end`` is inclusive.
+
+    A symbol that comes back empty is skipped; yfinance's error text for it is kept for
+    :func:`yfinance_error`."""
     import yfinance as yf
+    import yfinance.shared as yf_shared
 
     frames = []
     for ticker in tickers:
+        _YF_ERRORS.pop(ticker, None)
         raw = yf.download(
             ticker,
             start=start.isoformat(),
@@ -226,6 +241,8 @@ def fetch_yfinance(tickers: list[str], start: date, end: date) -> pd.DataFrame:
             multi_level_index=False,
         )
         if raw is None or raw.empty:
+            errors = getattr(yf_shared, "_ERRORS", {}) or {}
+            _YF_ERRORS[ticker] = str(errors.get(ticker) or "empty response").strip()
             continue
         df = raw.reset_index().rename(
             columns={

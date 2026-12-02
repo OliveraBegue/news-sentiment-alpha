@@ -13,7 +13,6 @@ import numpy as np
 import pandas as pd
 
 from nsa.data.calendar import assign_session, trading_sessions
-from nsa.data.prices import daily_returns, sessions_covering
 from nsa.data.universe import DEFAULT_TICKER_MAP, TickerMap
 
 DEFAULT_PATTERN = r"shares are trading (higher|lower)"
@@ -91,7 +90,7 @@ _COLUMNS = [
 
 def reaction_test(
     news: pd.DataFrame,
-    prices: pd.DataFrame,
+    returns: pd.DataFrame,
     candidate_tzs: list[str],
     pattern: str = DEFAULT_PATTERN,
     cutoff: time = time(15, 30),
@@ -106,6 +105,10 @@ def reaction_test(
     ``ret_cc`` (``hit_rate_same``) and with the previous session's (``hit_rate_prev``):
     a headline describing an intraday move belongs to the session it was published in,
     so a wrong timezone shifts the match to the adjacent session. Pure measurement.
+
+    ``returns`` is :func:`nsa.data.loaders.load_returns` output (or ``daily_returns`` output
+    passed through ``apply_return_validity``): ``ticker_raw``, ``date``, ``ret_cc`` and
+    ``ret_cc_valid``. An invalid return counts as missing (``n_zero_or_nan_ret``).
 
     Tickers on both sides are canonicalised with ``ticker_map`` (default: the repo map) before
     any comparison, so price file stems (lower-case) join with upper-case news tickers and
@@ -123,7 +126,8 @@ def reaction_test(
     ``hit_rate_prev`` the same for the previous session.
     """
     tmap = ticker_map or TickerMap.from_yaml(DEFAULT_TICKER_MAP)
-    rets = daily_returns(prices, sessions_covering(prices))[["ticker_raw", "date", "ret_cc"]].copy()
+    rets = returns[["ticker_raw", "date", "ret_cc"]].copy()
+    rets["ret_cc"] = rets["ret_cc"].where(returns["ret_cc_valid"].astype(bool))
     rets["ticker_raw"] = tmap.canonical_series(rets["ticker_raw"])
     rets = rets.drop_duplicates(["ticker_raw", "date"])
     cand = news[_has_time(news["ts_source"])].copy()

@@ -5,9 +5,14 @@ import pandas as pd
 import pytest
 
 from nsa.data.calendar import trading_sessions
+from nsa.data.prices import daily_returns, sessions_covering
 from nsa.data.tz_audit import hour_histogram, reaction_test, time_precision_table
 
 CANDIDATES = ["UTC", "America/New_York"]
+
+
+def _rets(prices: pd.DataFrame) -> pd.DataFrame:
+    return daily_returns(prices, sessions_covering(prices))
 
 
 def test_time_precision_table_counts_date_only_rows():
@@ -94,7 +99,7 @@ def _hits(result: pd.DataFrame, tz: str, col: str) -> float:
 def test_reaction_test_prefers_new_york_when_stamps_are_really_et():
     # Published 16:00 ET (after the 15:30 cutoff -> next session), stored as naive 16:00.
     news, prices, _ = _synthetic("America/New_York", 16, target_offset=1)
-    res = reaction_test(news, prices, CANDIDATES)
+    res = reaction_test(news, _rets(prices), CANDIDATES)
     assert _hits(res, "America/New_York", "hit_rate_same") > 0.95
     assert _hits(res, "UTC", "hit_rate_same") < 0.7
     assert res.set_index("tz").loc["UTC", "n"] == 150
@@ -103,7 +108,7 @@ def test_reaction_test_prefers_new_york_when_stamps_are_really_et():
 def test_reaction_test_prefers_utc_when_stamps_are_really_utc():
     # Published 15:00 ET = 19:00/20:00 UTC, stored as naive UTC; same-session return matches.
     news, prices, _ = _synthetic("UTC", 19, target_offset=0)
-    res = reaction_test(news, prices, CANDIDATES)
+    res = reaction_test(news, _rets(prices), CANDIDATES)
     assert _hits(res, "UTC", "hit_rate_same") > 0.95
     assert _hits(res, "America/New_York", "hit_rate_same") < 0.7
     # the wrong tz pushes the headline one session forward, so the match shows up in prev
@@ -113,14 +118,14 @@ def test_reaction_test_prefers_utc_when_stamps_are_really_utc():
 def test_reaction_test_ignores_date_only_rows():
     news, prices, _ = _synthetic("UTC", 19, target_offset=0)
     news["ts_source"] = news["ts_source"].dt.normalize()
-    res = reaction_test(news, prices, CANDIDATES)
+    res = reaction_test(news, _rets(prices), CANDIDATES)
     assert (res["n"] == 0).all()
     assert res["hit_rate_same"].isna().all()
 
 
 def test_reaction_test_custom_cutoff_accepted():
     news, prices, _ = _synthetic("UTC", 19, target_offset=0)
-    res = reaction_test(news, prices, ["UTC"], cutoff=time(15, 30))
+    res = reaction_test(news, _rets(prices), ["UTC"], cutoff=time(15, 30))
     assert list(res["tz"]) == ["UTC"]
 
 
@@ -130,7 +135,7 @@ def test_reaction_test_accounting_and_dedup():
     ghost = news.iloc[[1]].copy()
     ghost["ticker_raw"] = "NOPE"
     news = pd.concat([news, dup, ghost], ignore_index=True)
-    res = reaction_test(news, prices, ["UTC"]).iloc[0]
+    res = reaction_test(news, _rets(prices), ["UTC"]).iloc[0]
     assert res["n_candidates"] == 152
     assert res["n_tickers_absent"] == 1
     assert res["n_assigned"] == 152
@@ -155,6 +160,16 @@ def test_hour_histogram_normalizes_publisher_whitespace():
 def test_reaction_test_joins_lowercase_price_stems_with_uppercase_news_tickers():
     news, prices, _ = _synthetic("America/New_York", 16, target_offset=1)
     prices = prices.assign(ticker_raw=prices["ticker_raw"].str.lower())  # file stems are lower-case
-    res = reaction_test(news, prices, ["America/New_York"]).iloc[0]
+    res = reaction_test(news, _rets(prices), ["America/New_York"]).iloc[0]
     assert res["n_tickers_absent"] == 0
     assert res["hit_rate_same"] > 0.95
+
+
+def test_reaction_test_treats_invalid_returns_as_missing():
+    news, prices, _ = _synthetic("UTC", 19, target_offset=0)
+    rets = _rets(prices)
+    full = reaction_test(news, rets, ["UTC"]).iloc[0]
+    rets["ret_cc_valid"] = False  # e.g. join days, vendor splices, jump flags
+    none = reaction_test(news, rets, ["UTC"]).iloc[0]
+    assert full["n"] == 150
+    assert none["n"] == 0 and none["n_zero_or_nan_ret"] == full["n_dedup"] - full["n_unmatched"]

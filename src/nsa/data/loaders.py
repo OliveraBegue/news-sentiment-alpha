@@ -9,6 +9,11 @@ those rows instead, and must be asked for explicitly.
 Headlines (:func:`load_news`) carry no returns and need no guard; they are read through DuckDB
 with column projection, so titles are only loaded when a caller names them.
 
+Return validity rule: returns used as data come from :func:`load_returns`, or from
+``daily_returns`` output passed through :func:`apply_return_validity` (source joins, Yahoo jump
+flags, vendor splice dates). Only diagnostics of the raw files (jump check, crosschecks, splice
+counts) read unvalidated returns.
+
 Writers of processed data (ingestion, panel building) live in their own modules; reading
 processed files anywhere else is forbidden by ``tests/data/test_loaders.py``.
 """
@@ -110,9 +115,11 @@ def load_prices(
 
     ``include_extensions`` (default) appends, per FNSPID file, its Yahoo extension from
     :func:`prices_ext_dir` (same ``ticker_raw``). FNSPID wins: extension rows dated on or before
-    the FNSPID file's last date are dropped, so the sources never interleave. Price levels are
-    not comparable across the join (adjustment bases differ); :func:`load_returns` marks the
-    join day's returns invalid. Extension files without an FNSPID file are ignored.
+    the FNSPID file's last pre-holdout date (the date ``nsa data extend-prices`` extends from) are
+    dropped, so the sources never interleave; an extension left with no row raises
+    ``ValueError`` (stale: re-run ``nsa data extend-prices``). Price levels are not comparable
+    across the join (adjustment bases differ); :func:`load_returns` marks the join day's returns
+    invalid. Extension files without an FNSPID file are ignored.
     """
     tmap = ticker_map(settings)
     files = price_files(prices_dir(settings))
@@ -132,8 +139,14 @@ def load_prices(
         frames.append(own)
         if stem in ext:
             more = pd.read_parquet(ext[stem]).assign(ticker_raw=stem)
-            if len(own):
-                more = more[more["date"] > own["date"].max()]
+            pre = own.loc[own["date"] < pd.Timestamp(guard.holdout_start), "date"]
+            if len(pre):
+                more = more[more["date"] > pre.max()]
+            if more.empty:
+                raise ValueError(
+                    f"Yahoo extension of {stem} has no row after its FNSPID data; "
+                    "re-run `nsa data extend-prices`"
+                )
             frames.append(more.assign(source=SOURCE_YAHOO))
     if frames:
         df = pd.concat(frames, ignore_index=True)
@@ -183,7 +196,6 @@ def load_returns(
     over, and the returns of each file's first Yahoo row (the join with FNSPID) are invalid
     (:func:`invalidate_joins`).
     """
-    flags = _jump_flag_keys(settings) if exclude_jump_flags else None
     prices = load_prices(
         tickers, settings, guard, truncate=truncate, include_extensions=include_extensions
     )
@@ -191,13 +203,31 @@ def load_returns(
     rets["source"] = prices["source"]  # daily_returns keeps the index of prices
     canon = prices.drop_duplicates("ticker_raw").set_index("ticker_raw")["ticker"]
     rets.insert(0, "ticker", rets["ticker_raw"].map(canon))
-    rets = invalidate_joins(rets)
     if exclude_foreign_segments and len(rets):
         rets = rets[~foreign_rows(rets, segment_table(rets, settings))].copy()
-    if flags is not None and len(flags):
-        hit = pd.MultiIndex.from_frame(rets[["ticker", "date"]]).isin(flags)
-        rets.loc[hit, ["ret_cc_valid", "ret_co_valid"]] = False
-    return invalidate_vendor_splices(rets, settings)
+    return apply_return_validity(rets, settings, exclude_jump_flags=exclude_jump_flags)
+
+
+def apply_return_validity(
+    rets: pd.DataFrame, settings: Settings, *, exclude_jump_flags: bool = True
+) -> pd.DataFrame:
+    """THE validity rules on top of :func:`~nsa.data.prices.daily_returns` (gaps, segment starts
+    and off-session days are already there), in this order: source joins
+    (:func:`invalidate_joins`), Yahoo jump flags (``results/jump_flags.csv``, keyed by canonical
+    ``ticker``; skipped with ``exclude_jump_flags=False``), vendor splice dates
+    (:func:`invalidate_vendor_splices`).
+
+    ``rets`` needs ``ticker``, ``ticker_raw``, ``date``, ``source`` and the validity columns,
+    in date order within each ``ticker_raw`` (as :func:`load_returns` builds it). Any consumer
+    of ``daily_returns`` output that uses returns as data (not a diagnostic of the raw files)
+    must go through :func:`load_returns` or this helper.
+    """
+    flags = _jump_flag_keys(settings) if exclude_jump_flags else None
+    out = invalidate_joins(rets)
+    if flags is not None and len(flags) and len(out):
+        hit = pd.MultiIndex.from_frame(out[["ticker", "date"]]).isin(flags)
+        out.loc[hit, ["ret_cc_valid", "ret_co_valid"]] = False
+    return invalidate_vendor_splices(out, settings)
 
 
 def invalidate_joins(rets: pd.DataFrame) -> pd.DataFrame:
@@ -215,8 +245,8 @@ def invalidate_vendor_splices(rets: pd.DataFrame, settings: Settings) -> pd.Data
     """Mark ``ret_cc`` and ``ret_co`` invalid on ``prices.vendor_splice_dates`` for every file.
 
     FNSPID splices downloads with different adjustment bases on those dates, so the return
-    across the splice is meaningless whether or not Yahoo confirms it. :func:`load_returns`
-    always applies this; other consumers of :func:`daily_returns` output must too. Rows with
+    across the splice is meaningless whether or not Yahoo confirms it. Part of
+    :func:`apply_return_validity`. Rows with
     ``source == "yahoo"`` (a Yahoo extension) are left alone: the splice is FNSPID's.
     """
     hit = invalidate_dates(rets, settings.prices.vendor_splice_dates)
