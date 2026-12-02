@@ -5,11 +5,15 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import requests
 from huggingface_hub import hf_hub_download
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 FNSPID_REPO = "Zihan1004/FNSPID"
 FNSPID_FILES = [
@@ -163,3 +167,46 @@ def download_ff(raw_dir: Path) -> list[Path]:
             _record(raw_dir, path, url, FF_REVISION)
         paths.append(path)
     return paths
+
+
+# --------------------------------------------------------------------------------------------
+# Pinned Yahoo snapshots (data/raw/yahoo/<YYYY-MM-DD>/<SYMBOL>.parquet)
+# --------------------------------------------------------------------------------------------
+
+YAHOO_SOURCE = "yahoo"
+YAHOO_DIR = "yahoo"
+
+
+def save_yahoo_snapshot(raw_dir: Path, symbol: str, df: pd.DataFrame, snapshot: date) -> Path:
+    """Write ``df`` (Yahoo daily bars of ``symbol``) to ``yahoo/<snapshot>/<symbol>.parquet``
+    under ``raw_dir`` and record it in MANIFEST.json (source ``yahoo``, revision = the snapshot
+    date). Yahoo data is not versioned upstream: the file and its sha256 ARE the pin."""
+    path = raw_dir / YAHOO_DIR / snapshot.isoformat() / f"{symbol}.parquet"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    df.to_parquet(part, index=False)
+    os.replace(part, path)
+    _record(raw_dir, path, YAHOO_SOURCE, snapshot.isoformat())
+    return path
+
+
+def load_yahoo_snapshot(raw_dir: Path, symbol: str) -> tuple[pd.DataFrame, date] | None:
+    """The latest recorded Yahoo snapshot of ``symbol`` whose file still matches its manifest
+    sha256, as ``(frame, snapshot_date)``; ``None`` when there is none (missing, or edited)."""
+    import pandas as pd
+
+    prefix = f"{YAHOO_DIR}/"
+    suffix = f"/{symbol}.parquet"
+    entries = [
+        e
+        for e in load_manifest(raw_dir)
+        if e["source_url_or_repo"] == YAHOO_SOURCE
+        and e["file"].startswith(prefix)
+        and e["file"].endswith(suffix)
+        and e["file"].count("/") == 2
+    ]
+    for e in sorted(entries, key=lambda e: e["revision"], reverse=True):
+        path = raw_dir / e["file"]
+        if path.is_file() and sha256_file(path) == e["sha256"]:
+            return pd.read_parquet(path), date.fromisoformat(e["revision"])
+    return None

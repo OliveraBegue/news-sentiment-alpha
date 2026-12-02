@@ -18,6 +18,8 @@ from pathlib import Path
 import pandas as pd
 import yaml
 
+# The five FAANG names (canonical ids), always studied whatever their index membership.
+FAANG = ("AAPL", "AMZN", "META", "NFLX", "GOOGL")
 DEFAULT_TICKER_MAP = Path(__file__).resolve().parents[3] / "configs" / "ticker_map.yaml"
 UNMATCHED_COLUMNS = [
     "ticker",

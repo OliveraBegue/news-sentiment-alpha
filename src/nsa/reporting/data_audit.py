@@ -70,6 +70,7 @@ REQUIRED_ARTIFACTS = [
     "member_price_availability.csv",
     "megacap_news_by_source.csv",
     "vendor_splices.csv",
+    "price_extension.csv",
 ]
 FIG_NAMES = {
     "by_year": "news_rows_by_year_source.png",
@@ -208,6 +209,29 @@ def _table(df: pd.DataFrame) -> list[str]:
     for row in df.itertuples(index=False):
         lines.append("| " + " | ".join(str(v) for v in row) + " |")
     return lines
+
+
+def _collapse_snapshots(manifest: list[dict]) -> list[dict]:
+    """Manifest entries with the Yahoo snapshot files (one per symbol) collapsed into one entry
+    per snapshot date (total bytes; the per-file sha256 stay in MANIFEST.json)."""
+    out = [e for e in manifest if e["source_url_or_repo"] != "yahoo"]
+    snaps: dict[str, list[dict]] = {}
+    for e in manifest:
+        if e["source_url_or_repo"] == "yahoo":
+            snaps.setdefault(e["revision"], []).append(e)
+    for rev, group in sorted(snaps.items()):
+        folder = group[0]["file"].rsplit("/", 1)[0]
+        out.append(
+            {
+                "file": f"{folder}/*.parquet",
+                "n_files": len(group),
+                "source_url_or_repo": "yahoo",
+                "revision": rev,
+                "bytes": sum(e["bytes"] for e in group),
+                "sha256": None,
+            }
+        )
+    return out
 
 
 def _read_json(path: Path) -> dict:
@@ -464,7 +488,7 @@ def render_data_audit(
     )
     w("")
     rows = []
-    for e in manifest:
+    for e in _collapse_snapshots(manifest):
         size = e["bytes"]
         size_s = f"{size / 1e9:.2f} GB" if size >= 1e9 else f"{size / 1e6:.1f} MB"
         if size < 1e6:
@@ -472,11 +496,11 @@ def render_data_audit(
         rev = e["revision"]
         rows.append(
             {
-                "file": f"`{e['file']}`",
+                "file": f"`{e['file']}`" + (f" ({e['n_files']} files)" if "n_files" in e else ""),
                 "source": e["source_url_or_repo"].split("/ftp/")[0].split("/a2430")[0],
                 "revision": f"`{rev[:12]}`" if rev != "unpinned" else "unpinned",
                 "size": size_s,
-                "sha256 (first 12)": f"`{e['sha256'][:12]}`",
+                "sha256 (first 12)": f"`{e['sha256'][:12]}`" if e["sha256"] else "per file",
             }
         )
     out.extend(_table(pd.DataFrame(rows)))
@@ -759,6 +783,38 @@ def render_data_audit(
         "level-based features must not span one. The jump check's `likely_split_k` is only a "
         "diagnostic: a ratio such as MNST's k=2 on 2020-07-06 is its 2023 split leaking "
         "backwards, and it must never be used to repair returns."
+    )
+    w("")
+    ext = pd.read_csv(res / "price_extension.csv", dtype={"snapshot": str})
+    done = ext[ext["status"] == "extended"]
+    left = ext[ext["status"] != "extended"]
+    left_s = "; ".join(
+        f"{status.replace('_', ' ').replace('missing on yahoo', 'not on Yahoo')}: "
+        + ", ".join(sorted(g["ticker"]))
+        for status, g in left.groupby("status")
+    )
+    snaps = ", ".join(sorted(done["snapshot"].dropna().unique())) or "none"
+    far = done.dropna(subset=["close_ratio"])
+    far = far.loc[[np.log(far["close_ratio"]).abs().idxmax()]] if len(far) else far
+    example = "".join(
+        f" (on {r.fnspid_last_date} {r.ticker}'s Yahoo close is {r.close_ratio:.4g} times "
+        "FNSPID's, a later split leaking back)"
+        for r in far.itertuples(index=False)
+        if abs(r.close_ratio - 1) > 0.01
+    )
+    w(
+        "**Truncated files, extended with Yahoo.** Many FNSPID price files stop in mid-2020 "
+        "although the company was still listed. "
+        f"{_n(len(done))} of the {_n(len(ext))} truncated files that needed it were extended "
+        f"with Yahoo ({_n(done['n_rows_added'].sum())} rows, snapshot {snaps}); "
+        f"{_n(len(left))} remain truncated" + (f" ({left_s})" if len(left) else "") + ". "
+        "Development members whose membership outlives their file, plus FAANG, are extended "
+        "to the day before the holdout (`nsa data extend-prices`, "
+        "`results/price_extension.csv`); the raw Yahoo bars are pinned in `data/raw/yahoo/` "
+        "with their sha256 in the manifest. FNSPID wins wherever both exist. The two sources "
+        "are adjusted as of different dates, so price levels are not comparable across the "
+        f"join{example}, and the close-to-close and overnight returns of each file's first "
+        "Yahoo day are invalid."
     )
     w("")
     w(

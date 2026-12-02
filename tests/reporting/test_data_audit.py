@@ -154,6 +154,21 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
             }
         ),
     )
+    _write_csv(
+        res / "price_extension.csv",
+        pd.DataFrame(
+            {
+                "ticker": ["GOOGL", "NFLX", "XLNX"],
+                "status": ["extended", "extended", "missing_on_yahoo"],
+                "fnspid_last_date": ["2020-04-01", "2020-06-19", "2020-07-02"],
+                "join_date": ["2020-04-02", "2020-06-22", None],
+                "last_added": ["2021-12-31", "2021-12-31", None],
+                "n_rows_added": [442, 387, 0],
+                "snapshot": ["2026-12-02", "2026-12-02", None],
+                "close_ratio": [0.05, 0.1, None],
+            }
+        ),
+    )
     cov = pd.DataFrame(
         {
             "ticker": ["AAA", "BBB", "CCC", "DDD"],
@@ -270,7 +285,18 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
                     "sha256": "5d4c018036bd82ca821da71b7a9c0c7db3289642e0fc6f897ea69f4a0c5135c3",
                     "bytes": 5731397037,
                     "downloaded_at": "2026-11-30T22:07:32+00:00",
-                }
+                },
+                *(
+                    {
+                        "file": f"yahoo/2026-12-02/{t}.parquet",
+                        "source_url_or_repo": "yahoo",
+                        "revision": "2026-12-02",
+                        "sha256": "ab" * 32,
+                        "bytes": 30000,
+                        "downloaded_at": "2026-12-02T10:00:00+00:00",
+                    }
+                    for t in ["GOOGL", "NFLX"]
+                ),
             ]
         )
     )
@@ -325,6 +351,13 @@ def test_render_on_fixture_results(tmp_path):
         "of 518 on the session before (2020-07-02)" in text
     )
     assert "must never be used to repair returns" in text
+    assert (
+        "2 of the 3 truncated files that needed it were extended with Yahoo (829 rows, "
+        "snapshot 2026-12-02); 1 remain truncated (not on Yahoo: XLNX)" in text
+    )
+    assert "on 2020-04-01 GOOGL's Yahoo close is 0.05 times FNSPID's" in text
+    # Yahoo snapshot files collapse to one manifest row per snapshot.
+    assert "`yahoo/2026-12-02/*.parquet` (2 files)" in text and "GOOGL.parquet" not in text
 
 
 def test_render_raises_when_an_artifact_is_missing(tmp_path):

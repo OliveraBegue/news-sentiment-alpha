@@ -117,7 +117,7 @@ def test_load_prices_truncate(settings, guard):
     assert out["date"].max() < pd.Timestamp(HOLDOUT)
     assert len(out) == 3
     assert list(out.columns) == ["ticker", "date", "ticker_raw", "open", "high", "low", "close",
-                                 "adj_close", "volume"]  # fmt: skip
+                                 "adj_close", "volume", "source"]  # fmt: skip
 
 
 def test_load_prices_unlocked_guard_returns_holdout(settings, guard):
@@ -291,6 +291,7 @@ def _cli_repo(tmp_path: Path, monkeypatch) -> Path:
         ["data", "listing-segments"],
         ["data", "jump-check"],
         ["data", "vendor-splices"],
+        ["data", "extend-prices"],
         ["data", "price-rejects"],
         ["data", "ingest-prices"],
         ["report", "data-audit"],

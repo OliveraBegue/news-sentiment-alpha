@@ -43,6 +43,8 @@ NEWS_COLUMNS = (
     "year",
 )
 _PRICE_COLUMNS = list(PriceSchema.columns)
+SOURCE_FNSPID = "fnspid"
+SOURCE_YAHOO = "yahoo"
 
 
 # --------------------------------------------------------------------------------------------
@@ -52,6 +54,12 @@ _PRICE_COLUMNS = list(PriceSchema.columns)
 
 def prices_dir(settings: Settings) -> Path:
     return settings.paths.processed / "prices"
+
+
+def prices_ext_dir(settings: Settings) -> Path:
+    """Yahoo extensions of truncated FNSPID price files (``nsa data extend-prices``), one file
+    per FNSPID file stem."""
+    return settings.paths.processed / "prices_ext"
 
 
 def news_glob(settings: Settings) -> str:
@@ -90,13 +98,21 @@ def load_prices(
     guard: HoldoutGuard,
     *,
     truncate: bool = False,
+    include_extensions: bool = True,
 ) -> pd.DataFrame:
-    """Daily prices with a canonical ``ticker`` column first, then the ``PriceSchema`` columns.
+    """Daily prices with a canonical ``ticker`` column first, then the ``PriceSchema`` columns,
+    then ``source`` (``fnspid`` or ``yahoo``).
 
     ``tickers`` are canonical ids (case-insensitive; ``FB`` and ``fb`` both mean ``META``);
     ``None`` loads every price file. ``ticker_raw`` keeps the file stem as stored. Raises
     ``ValueError`` for a requested ticker with no price file and for two files that map to the
     same canonical id on the same date. Rows are sorted by ``ticker, date``.
+
+    ``include_extensions`` (default) appends, per FNSPID file, its Yahoo extension from
+    :func:`prices_ext_dir` (same ``ticker_raw``). FNSPID wins: extension rows dated on or before
+    the FNSPID file's last date are dropped, so the sources never interleave. Price levels are
+    not comparable across the join (adjustment bases differ); :func:`load_returns` marks the
+    join day's returns invalid. Extension files without an FNSPID file are ignored.
     """
     tmap = ticker_map(settings)
     files = price_files(prices_dir(settings))
@@ -109,14 +125,25 @@ def load_prices(
         if missing:
             raise ValueError(f"no price file for ticker(s): {', '.join(missing)}")
         chosen = [stem for stem in files if canon[stem] in wanted]
-    if chosen:
-        df = pd.concat([pd.read_parquet(files[s]) for s in chosen], ignore_index=True)
+    ext = price_files(prices_ext_dir(settings)) if include_extensions else {}
+    frames = []
+    for stem in chosen:
+        own = pd.read_parquet(files[stem]).assign(source=SOURCE_FNSPID)
+        frames.append(own)
+        if stem in ext:
+            more = pd.read_parquet(ext[stem]).assign(ticker_raw=stem)
+            if len(own):
+                more = more[more["date"] > own["date"].max()]
+            frames.append(more.assign(source=SOURCE_YAHOO))
+    if frames:
+        df = pd.concat(frames, ignore_index=True)
     else:
         df = pd.DataFrame({c: pd.Series(dtype="float64") for c in _PRICE_COLUMNS})
         df = df.astype({"date": "datetime64[ns]", "ticker_raw": "object"})
+        df["source"] = pd.Series(dtype="object")
     df = _guarded(df, guard, "date", truncate)
-    PriceSchema.validate(df)
-    df = df[_PRICE_COLUMNS].copy()
+    PriceSchema.validate(df.drop(columns="source"))  # strict: no unknown column
+    df = df[[*_PRICE_COLUMNS, "source"]].copy()
     df.insert(0, "ticker", df["ticker_raw"].map(canon))
     dup = df.duplicated(["ticker", "date"], keep=False)
     if dup.any():
@@ -133,6 +160,7 @@ def load_returns(
     truncate: bool = False,
     exclude_foreign_segments: bool = True,
     exclude_jump_flags: bool = True,
+    include_extensions: bool = True,
 ) -> pd.DataFrame:
     """``daily_returns`` over :func:`load_prices` (same guard semantics), with ``ticker`` first.
 
@@ -150,12 +178,20 @@ def load_returns(
     ``exclude_jump_flags`` (default) sets ``ret_cc_valid`` and ``ret_co_valid`` to False on the
     (ticker, date) days listed in ``results/jump_flags.csv`` (``nsa data jump-check``: local and
     Yahoo returns disagree); a missing artifact raises ``FileNotFoundError``.
+
+    ``include_extensions`` is passed to :func:`load_prices`; the ``source`` column is carried
+    over, and the returns of each file's first Yahoo row (the join with FNSPID) are invalid
+    (:func:`invalidate_joins`).
     """
     flags = _jump_flag_keys(settings) if exclude_jump_flags else None
-    prices = load_prices(tickers, settings, guard, truncate=truncate)
+    prices = load_prices(
+        tickers, settings, guard, truncate=truncate, include_extensions=include_extensions
+    )
     rets = daily_returns(prices, sessions_covering(prices))
+    rets["source"] = prices["source"]  # daily_returns keeps the index of prices
     canon = prices.drop_duplicates("ticker_raw").set_index("ticker_raw")["ticker"]
     rets.insert(0, "ticker", rets["ticker_raw"].map(canon))
+    rets = invalidate_joins(rets)
     if exclude_foreign_segments and len(rets):
         rets = rets[~foreign_rows(rets, segment_table(rets, settings))].copy()
     if flags is not None and len(flags):
@@ -164,14 +200,32 @@ def load_returns(
     return invalidate_vendor_splices(rets, settings)
 
 
+def invalidate_joins(rets: pd.DataFrame) -> pd.DataFrame:
+    """Copy of ``rets`` with ``ret_cc_valid`` and ``ret_co_valid`` False on each file's first
+    ``source == "yahoo"`` row: the previous close comes from FNSPID, on another adjustment
+    basis. ``rets`` must be in date order within each ``ticker_raw`` (as from load_prices)."""
+    out = rets.copy()
+    yahoo = out["source"].eq(SOURCE_YAHOO)
+    prev = yahoo.groupby(out["ticker_raw"]).shift(1, fill_value=False).astype(bool)
+    out.loc[yahoo & ~prev, ["ret_cc_valid", "ret_co_valid"]] = False
+    return out
+
+
 def invalidate_vendor_splices(rets: pd.DataFrame, settings: Settings) -> pd.DataFrame:
     """Mark ``ret_cc`` and ``ret_co`` invalid on ``prices.vendor_splice_dates`` for every file.
 
     FNSPID splices downloads with different adjustment bases on those dates, so the return
     across the splice is meaningless whether or not Yahoo confirms it. :func:`load_returns`
-    always applies this; other consumers of :func:`daily_returns` output must too.
+    always applies this; other consumers of :func:`daily_returns` output must too. Rows with
+    ``source == "yahoo"`` (a Yahoo extension) are left alone: the splice is FNSPID's.
     """
-    return invalidate_dates(rets, settings.prices.vendor_splice_dates)
+    hit = invalidate_dates(rets, settings.prices.vendor_splice_dates)
+    if "source" not in rets.columns:
+        return hit
+    yahoo = rets["source"].eq(SOURCE_YAHOO)
+    cols = ["ret_cc_valid", "ret_co_valid"]
+    hit.loc[yahoo, cols] = rets.loc[yahoo, cols]
+    return hit
 
 
 def jump_flags_path(settings: Settings) -> Path:

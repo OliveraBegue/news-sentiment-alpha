@@ -75,6 +75,46 @@ Rules:
   2020-07-06 is a later split leaking backwards (look-ahead in the vendor data), so it must never
   be used to repair returns or prices.
 
+### Truncated files and the Yahoo extension (`nsa data extend-prices`)
+
+173 of the 587 price files of development members plus FAANG end in mid-2020 (2020-07-02,
+2020-06-19 or 2020-04-01) instead of 2021-12-31, including GOOGL (2020-04-01), NFLX (2020-06-19)
+and FB/META (2020-07-02). FNSPID stays the primary source; Yahoo fills the rest (decision
+2026-12-02).
+
+- `find_truncated` lists the files of development members (S&P 500 member on some NYSE session
+  from `dev_start` to 2021-12-31, constituents file) plus FAANG whose last pre-holdout FNSPID row
+  is before 2021-12-31; a file needs extending when the membership (always, for FAANG) lasts
+  beyond it. Run of 2026-12-02: 173 truncated, 135 to extend (the other 38 had left the index
+  before their file ended).
+- `extend_prices` fetches Yahoo daily bars (`auto_adjust=False`) from the FNSPID last day to
+  2021-12-31 inclusive, never later (rows from the holdout on are dropped before saving and the
+  extension passes `guard.check`). Raw bars are pinned as
+  `data/raw/yahoo/<snapshot date>/<SYMBOL>.parquet` with sha256, bytes, source `yahoo` and
+  revision = snapshot date in `data/raw/MANIFEST.json` and `results/raw_manifest.json`. A later
+  run reuses the latest snapshot whose sha256 still matches, with no network, so the extension
+  is reproducible; Yahoo itself is not versioned, so a fresh download may differ.
+- The rows strictly after the FNSPID last day go to `data/processed/prices_ext/<stem>.parquet`
+  (same `ticker_raw` as the FNSPID file); `data/processed/prices/` is never modified.
+  `load_prices` appends them with `source = "yahoo"` (FNSPID rows: `fnspid`); FNSPID wins on any
+  overlap. `include_extensions=False` gives FNSPID only (the crosschecks, jump check and vendor
+  splice count use that).
+- 97 of 135 files were extended (38,025 rows, all to 2021-12-31; snapshot 2026-12-02), including
+  GOOGL, NFLX and META, so all five FAANG cover 2017-08..2021-12 completely. 38 symbols return
+  nothing from Yahoo, mostly companies acquired or renamed since (e.g. ATVI, TWTR, XLNX, CERN,
+  CTXS, ANTM, ABC, MMC); they stay truncated. Per file: `results/price_extension.csv`.
+- **Adjustment basis at the join.** Yahoo's bars are adjusted as of the download (2026), FNSPID's
+  as of its own download, so price LEVELS are not comparable across the join. On the FNSPID last
+  day the Yahoo/FNSPID close ratio is 1 for 82 files, an exact split ratio for 8 (GOOGL 1/20,
+  NFLX 1/10, ISRG and SHW 1/3, MCHP, MKC and SRE 1/2, AMCR 5: splits after the join leaking
+  back), and a spin-off-like ratio for 7 (BDX, HON, ILMN, IP, MMM, O, SPGI); the adj_close
+  ratio also carries dividends (median 0.89 of the close ratio). Level-based features must not
+  span the join.
+- **Join day.** `load_returns` marks `ret_cc` and `ret_co` invalid on each file's first Yahoo row
+  (`loaders.invalidate_joins`), whatever the gap count says. Vendor splice dates are FNSPID's and
+  are not applied to Yahoo rows. Segments and jump flags apply to the merged file as before
+  (Yahoo rows have no jump-check reference: they ARE Yahoo).
+
 ### Cross-source check (`nsa data crosscheck-prices`, `nsa data crosscheck-members`)
 
 FNSPID daily returns are compared with yfinance (`auto_adjust=False`) on dates before the

@@ -203,8 +203,8 @@ def _crosscheck(ctx: typer.Context, settings, stems: dict[str, str], out_name: s
     tmap = ticker_map(settings)
     label_of = {stem: label for label, stem in stems.items()}
     wanted = sorted({tmap.canonical(s, date.min) for s in label_of})
-    # Pre-holdout only, whether or not the holdout was unlocked.
-    loaded = load_prices(wanted, settings, guard, truncate=True)
+    # Pre-holdout FNSPID only (no Yahoo extension), whether or not the holdout was unlocked.
+    loaded = load_prices(wanted, settings, guard, truncate=True, include_extensions=False)
     fnspid = loaded[loaded["ticker_raw"].isin(label_of)].drop(columns="ticker")
     fnspid = fnspid.assign(ticker_raw=fnspid["ticker_raw"].map(label_of))
     fnspid = fnspid[fnspid["date"] >= pd.Timestamp(start)]
@@ -339,9 +339,6 @@ def data_price_gaps(ctx: typer.Context) -> None:
     typer.echo(f"wrote {path}")
 
 
-FAANG = ("AAPL", "AMZN", "META", "NFLX", "GOOGL")
-
-
 def _members_plus_faang(settings) -> list[str]:
     """Canonical ids of development-period S&P 500 members (results/coverage.parquet) that have
     a price file, plus the five FAANG names; sorted."""
@@ -350,6 +347,7 @@ def _members_plus_faang(settings) -> list[str]:
     import pandas as pd
 
     from nsa.data.loaders import price_files, prices_dir, ticker_map
+    from nsa.data.universe import FAANG
 
     cov = pd.read_parquet(settings.paths.results / "coverage.parquet")  # loader-exempt: results/
     tmap = ticker_map(settings)
@@ -403,7 +401,9 @@ def data_vendor_splices(ctx: typer.Context) -> None:
     settings = load_settings()
     tickers = _members_plus_faang(settings)
     guard = _holdout_guard(ctx, settings, truncate=True)
-    rets = load_returns(tickers, settings, guard, truncate=True, exclude_jump_flags=False)
+    rets = load_returns(
+        tickers, settings, guard, truncate=True, exclude_jump_flags=False, include_extensions=False
+    )
     out = splice_jump_counts(
         rets, settings.prices.vendor_splice_dates, sessions_covering(rets)
     ).assign(n_files=len(tickers))
@@ -454,14 +454,16 @@ def data_jump_check(
     start = settings.dates.dev_start - timedelta(days=365)
     end = settings.dates.holdout_start - timedelta(days=1)
     guard = _holdout_guard(ctx, settings, truncate=True)
-    # Pre-holdout only; rows of foreign listing segments are left out.
-    rets = load_returns(tickers, settings, guard, truncate=True, exclude_jump_flags=False)
-    local = load_prices(tickers, settings, guard, truncate=True)
+    # Pre-holdout FNSPID only (no Yahoo extension); rows of foreign listing segments left out.
+    rets = load_returns(
+        tickers, settings, guard, truncate=True, exclude_jump_flags=False, include_extensions=False
+    )
+    local = load_prices(tickers, settings, guard, truncate=True, include_extensions=False)
     keep = pd.MultiIndex.from_frame(local[["ticker_raw", "date"]]).isin(
         pd.MultiIndex.from_frame(rets[["ticker_raw", "date"]])
     )
     local = local[keep & (local["date"] >= pd.Timestamp(start))]
-    local = local.assign(ticker_raw=local["ticker"]).drop(columns="ticker")
+    local = local.assign(ticker_raw=local["ticker"]).drop(columns=["ticker", "source"])
     canon_of = {yahoo_symbol(t): t for t in sorted(local["ticker_raw"].unique())}
     ref, failed = fetch_reference(
         list(canon_of),
@@ -497,6 +499,37 @@ def data_jump_check(
     if len(missing):
         typer.echo(f"missing: {', '.join(missing['ticker'])}")
     typer.echo(f"wrote {path} and {mpath}")
+
+
+@data_app.command("extend-prices")
+def data_extend_prices(
+    ctx: typer.Context,
+    chunk_size: Annotated[int, typer.Option(help="Yahoo symbols per request chunk.")] = 25,
+    pause: Annotated[float, typer.Option(help="Seconds between Yahoo request chunks.")] = 2.0,
+) -> None:
+    """Extend truncated FNSPID price files with Yahoo (auto_adjust=False) up to the day before
+    the holdout, for development members whose membership outlives their file, plus FAANG.
+    Pins raw bars as data/raw/yahoo/<today>/<SYMBOL>.parquet (reused while their sha256 matches
+    MANIFEST.json), writes data/processed/prices_ext/, results/raw_manifest.json and
+    results/price_extension.csv."""
+    from nsa.config import load_settings
+    from nsa.data.extend import extend_prices, find_truncated
+
+    settings = load_settings()
+    guard = _holdout_guard(ctx, settings, truncate=True)
+    truncated = find_truncated(settings, guard)
+    rep = extend_prices(truncated, settings, guard, chunk_size=chunk_size, pause=pause)
+    per = rep.per_ticker
+    typer.echo(
+        f"truncated={len(truncated)} candidates={rep.n_candidates} extended={rep.n_extended} "
+        f"missing_on_yahoo={rep.n_missing_on_yahoo} fetch_failed={len(rep.fetch_failed)} "
+        f"rows_added={rep.n_rows_added} snapshots={sorted(per['snapshot'].dropna().unique())}"
+    )
+    if rep.missing_on_yahoo:
+        typer.echo(f"missing on yahoo: {', '.join(rep.missing_on_yahoo)}")
+    if rep.fetch_failed:
+        typer.echo(f"fetch failed: {', '.join(rep.fetch_failed)}")
+    typer.echo(f"wrote {settings.paths.results / 'price_extension.csv'}")
 
 
 @data_app.command("tz-audit")
