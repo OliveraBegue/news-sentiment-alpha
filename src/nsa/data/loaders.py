@@ -132,6 +132,7 @@ def load_returns(
     *,
     truncate: bool = False,
     exclude_foreign_segments: bool = True,
+    exclude_jump_flags: bool = True,
 ) -> pd.DataFrame:
     """``daily_returns`` over :func:`load_prices` (same guard semantics), with ``ticker`` first.
 
@@ -142,14 +143,38 @@ def load_returns(
     unrelated earlier company that used the same symbol; see :mod:`nsa.data.segments`), judged
     against the S&P 500 constituents file. Lookbacks must still count sessions and stop at a
     ``segment_id`` change.
+
+    ``exclude_jump_flags`` (default) sets ``ret_cc_valid`` and ``ret_co_valid`` to False on the
+    (ticker, date) days listed in ``results/jump_flags.csv`` (``nsa data jump-check``: local and
+    Yahoo returns disagree); a missing artifact raises ``FileNotFoundError``.
     """
+    flags = _jump_flag_keys(settings) if exclude_jump_flags else None
     prices = load_prices(tickers, settings, guard, truncate=truncate)
     rets = daily_returns(prices, sessions_covering(prices))
     canon = prices.drop_duplicates("ticker_raw").set_index("ticker_raw")["ticker"]
     rets.insert(0, "ticker", rets["ticker_raw"].map(canon))
     if exclude_foreign_segments and len(rets):
-        rets = rets[~foreign_rows(rets, segment_table(rets, settings))]
+        rets = rets[~foreign_rows(rets, segment_table(rets, settings))].copy()
+    if flags is not None and len(flags):
+        hit = pd.MultiIndex.from_frame(rets[["ticker", "date"]]).isin(flags)
+        rets.loc[hit, ["ret_cc_valid", "ret_co_valid"]] = False
     return rets
+
+
+def jump_flags_path(settings: Settings) -> Path:
+    return settings.paths.results / "jump_flags.csv"
+
+
+def _jump_flag_keys(settings: Settings) -> pd.MultiIndex:
+    path = jump_flags_path(settings)
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"missing {path}: run `nsa data jump-check`, or pass exclude_jump_flags=False"
+        )
+    df = pd.read_csv(path, usecols=["ticker", "date"], dtype={"ticker": str})  # results/
+    return pd.MultiIndex.from_arrays(
+        [df["ticker"], pd.to_datetime(df["date"]).astype("datetime64[ns]")]
+    )
 
 
 def constituents_path(settings: Settings) -> Path:

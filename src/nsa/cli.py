@@ -258,23 +258,34 @@ def data_crosscheck_members(
     """Like crosscheck-prices, but samples eligible S&P 500 members (results/coverage.parquet)
     that have a price file; writes results/price_crosscheck_members.csv."""
     import random
+    from datetime import date
 
     import pandas as pd
 
     from nsa.config import load_settings
-    from nsa.data.loaders import price_files, prices_dir
+    from nsa.data.jumps import yahoo_symbol
+    from nsa.data.loaders import price_files, prices_dir, ticker_map
 
     settings = load_settings()
-    by_upper = {stem.upper(): stem for stem in price_files(prices_dir(settings))}
-    if not by_upper:
+    stems = sorted(price_files(prices_dir(settings)))
+    if not stems:
         raise typer.BadParameter(
             f"no ingested prices in {prices_dir(settings)}; run ingest-prices first"
         )
+    # Match price files to members by canonical id (the FB file serves META). With several
+    # files per id, prefer the one named like the id.
+    tmap = ticker_map(settings)
+    stem_of: dict[str, str] = {}
+    for stem in stems:
+        canon = tmap.canonical(stem, date.min)
+        if canon not in stem_of or stem.upper() == canon:
+            stem_of[canon] = stem
     cov = pd.read_parquet(settings.paths.results / "coverage.parquet")  # loader-exempt: results/
     eligible = cov.loc[cov["frac_days_with_news"] >= min_frac, "ticker"].tolist()
-    eligible = sorted(t for t in eligible if t in by_upper)
+    eligible = sorted(t for t in eligible if t in stem_of)
     sample = random.Random(seed).sample(eligible, min(n_tickers, len(eligible)))
-    _crosscheck(ctx, settings, {t: by_upper[t] for t in sample}, "price_crosscheck_members.csv")
+    labels = {yahoo_symbol(t): stem_of[t] for t in sample}
+    _crosscheck(ctx, settings, labels, "price_crosscheck_members.csv")
 
 
 @data_app.command("price-rejects")
@@ -359,7 +370,14 @@ def data_listing_segments(ctx: typer.Context) -> None:
     settings = load_settings()
     tickers = _members_plus_faang(settings)
     guard = _holdout_guard(ctx, settings, truncate=True)
-    rets = load_returns(tickers, settings, guard, truncate=True, exclude_foreign_segments=False)
+    rets = load_returns(
+        tickers,
+        settings,
+        guard,
+        truncate=True,
+        exclude_foreign_segments=False,
+        exclude_jump_flags=False,
+    )
     seg = segment_table(rets, settings)
     seg = seg.assign(start=seg["start"].dt.date, end=seg["end"].dt.date)
     path = write_artifact(seg, settings.paths.results / "listing_segments.csv", settings)
@@ -370,6 +388,93 @@ def data_listing_segments(ctx: typer.Context) -> None:
         f"foreign_segments={len(foreign)} foreign_rows={int(foreign['n_rows'].sum())}"
     )
     typer.echo(f"wrote {path}")
+
+
+@data_app.command("jump-check")
+def data_jump_check(
+    ctx: typer.Context,
+    limit: Annotated[
+        int | None, typer.Option(help="Check a random sample of this many tickers.")
+    ] = None,
+    seed: Annotated[int, typer.Option(help="Sampling seed for --limit.")] = 2026,
+    out_dir: Annotated[
+        Path | None,
+        typer.Option(help="Output directory (default results/; required with --limit)."),
+    ] = None,
+    chunk_size: Annotated[int, typer.Option(help="Yahoo symbols per request chunk.")] = 25,
+    pause: Annotated[float, typer.Option(help="Seconds between Yahoo request chunks.")] = 2.0,
+) -> None:
+    """Compare FNSPID close-to-close returns with Yahoo for every development member plus FAANG,
+    from one year before dev_start to the day before the holdout (foreign listing segments
+    excluded). Writes jump_flags.csv (days differing by more than 1%, with the likely split
+    ratio) and jump_check_missing.csv (tickers Yahoo did not return)."""
+    import random
+    from datetime import timedelta
+
+    import pandas as pd
+
+    from nsa.artifacts import write_artifact
+    from nsa.config import load_settings
+    from nsa.data import prices as prices_mod
+    from nsa.data.jumps import fetch_reference, jump_flags, missing_on_reference, yahoo_symbol
+    from nsa.data.loaders import load_prices, load_returns
+
+    settings = load_settings()
+    if limit is not None and out_dir is None:
+        raise typer.BadParameter(
+            "a sampled run must not overwrite results/jump_flags.csv; give --out-dir",
+            param_hint="--out-dir",
+        )
+    out = out_dir or settings.paths.results
+    tickers = _members_plus_faang(settings)
+    if limit is not None:
+        tickers = sorted(random.Random(seed).sample(tickers, min(limit, len(tickers))))
+    start = settings.dates.dev_start - timedelta(days=365)
+    end = settings.dates.holdout_start - timedelta(days=1)
+    guard = _holdout_guard(ctx, settings, truncate=True)
+    # Pre-holdout only; rows of foreign listing segments are left out.
+    rets = load_returns(tickers, settings, guard, truncate=True, exclude_jump_flags=False)
+    local = load_prices(tickers, settings, guard, truncate=True)
+    keep = pd.MultiIndex.from_frame(local[["ticker_raw", "date"]]).isin(
+        pd.MultiIndex.from_frame(rets[["ticker_raw", "date"]])
+    )
+    local = local[keep & (local["date"] >= pd.Timestamp(start))]
+    local = local.assign(ticker_raw=local["ticker"]).drop(columns="ticker")
+    canon_of = {yahoo_symbol(t): t for t in sorted(local["ticker_raw"].unique())}
+    ref, failed = fetch_reference(
+        list(canon_of),
+        start,
+        end,
+        fetch=prices_mod.fetch_yfinance,
+        chunk_size=chunk_size,
+        pause=pause,
+    )
+    ref = guard.check(ref.assign(ticker_raw=ref["ticker_raw"].map(canon_of)))
+    flags = jump_flags(local, ref)
+    failed_canon = {canon_of[s] for s in failed}
+    missing = pd.DataFrame(
+        [
+            {
+                "ticker": t,
+                "yahoo_symbol": yahoo_symbol(t),
+                "reason": "fetch_failed" if t in failed_canon else "no_yahoo_data",
+            }
+            for t in missing_on_reference(local, ref)
+        ],
+        columns=["ticker", "yahoo_symbol", "reason"],
+    )
+    path = write_artifact(flags, out / "jump_flags.csv", settings)
+    mpath = write_artifact(missing, out / "jump_check_missing.csv", settings)
+    n_split = int(flags["likely_split_k"].notna().sum())
+    typer.echo(
+        f"tickers={len(canon_of)} compared={len(canon_of) - len(missing)} "
+        f"missing_on_yahoo={len(missing) - len(failed_canon)} fetch_failed={len(failed_canon)} "
+        f"flagged_days={len(flags)} tickers_flagged={flags['ticker'].nunique()} "
+        f"likely_splits={n_split}"
+    )
+    if len(missing):
+        typer.echo(f"missing: {', '.join(missing['ticker'])}")
+    typer.echo(f"wrote {path} and {mpath}")
 
 
 @data_app.command("tz-audit")
