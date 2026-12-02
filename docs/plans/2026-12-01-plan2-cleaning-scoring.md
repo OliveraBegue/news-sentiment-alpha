@@ -235,3 +235,23 @@
 - [ ] **Step 2:** FAIL → implementa → PASS → render real, cruzar cada cifra con su artefacto.
 - [ ] **Step 3:** Commit `docs: scoring audit report`, push, CI en verde.
 - [ ] **Step 4: Parada.** Presentar a Víctor el informe antes de escribir el Plan 3.
+### Task 5b: Extensión con Yahoo de ficheros de precios truncados (insertada por el controlador, 2026-12-02)
+
+**Motivo:** 173 de 587 ficheros de precios de miembros del S&P 500 en el periodo de estudio terminan a mediados de 2020 (109 el 2020-07-02, 35 el 2020-06-19, 29 el 2020-04-01), incluidos GOOGL, NFLX y FB/META. La Fase 1 (FAANG 2017-08..2021-12) y la Fase 2 necesitan precios hasta 2021-12-31. Decisión de Víctor: FNSPID principal, Yahoo secundario.
+
+**Files:**
+- Create: `src/nsa/data/extend.py`, `tests/data/test_extend.py`
+- Modify: `src/nsa/data/loaders.py` (fusión de fuentes), `src/nsa/data/download.py` / manifiesto, CLI `nsa data extend-prices`, `docs/data_notes.md`, `src/nsa/reporting/data_audit.py`
+
+**Interfaces:**
+- `find_truncated(settings) -> pd.DataFrame`: tickers (miembros del periodo de desarrollo + AAPL, AMZN, META, NFLX, GOOGL) cuyo último día FNSPID (antes del holdout) es anterior a 2021-12-31 Y cuya pertenencia al S&P 500 (o la condición FAANG) sigue después de esa fecha; columnas ticker, ticker_raw, fnspid_last_date, membership_end, needs_extension.
+- `extend_prices(truncated, settings) -> ExtendReport`: para cada ticker, descarga Yahoo (`fetch_yfinance`, auto_adjust=False) desde el día siguiente al último FNSPID hasta 2021-12-31 inclusive — NUNCA fechas >= holdout_start (pasa por `guard.check`). Guarda una instantánea fija en `data/raw/yahoo/<YYYY-MM-DD>/<TICKER>.parquet`, añade cada fichero al MANIFEST (sha256, bytes, source "yahoo", revision = fecha de la instantánea) y regenera `results/raw_manifest.json`. Escribe la extensión procesada en `data/processed/prices_ext/<TICKER>.parquet` (NO modificar `data/processed/prices/`). Reutilizar la instantánea si ya existe y su sha coincide (reproducible sin volver a descargar).
+- `load_prices` fusiona FNSPID + extensión por ticker canónico con columna `source` ∈ {fnspid, yahoo}; si hay solapamiento de fechas gana FNSPID; el primer día de la extensión (la unión) tiene ret_cc_valid y ret_co_valid False en `load_returns` (como un empalme). Las reglas de segmentos, saltos y empalmes siguen aplicándose.
+- `ExtendReport`: n_candidates, n_extended, n_missing_on_yahoo (lista), n_rows_added, por ticker la primera/última fecha añadida. Artefacto `results/price_extension.csv` vía write_artifact.
+
+**Steps:**
+- [ ] Tests que fallan (datos sintéticos, Yahoo simulado): `test_find_truncated_uses_membership`, `test_extension_never_reaches_holdout`, `test_fnspid_wins_on_overlap`, `test_join_day_invalid`, `test_snapshot_reused_when_sha_matches`, `test_source_column`.
+- [ ] FAIL → implementa → PASS.
+- [ ] Ejecución real (red): `uv run nsa data extend-prices`. Comprobar GOOGL, NFLX, META hasta 2021-12-31 y la continuidad de nivel en la unión (comparar el ratio adj_close Yahoo/FNSPID del último día común si existe; documentarlo). Si Yahoo no tiene un ticker, listarlo.
+- [ ] Documentar en data_notes y en la auditoría de datos: nº de ficheros extendidos, que la base de ajuste puede diferir en la unión (los niveles no son comparables a través de ella), y que las devoluciones del día de unión son inválidas.
+- [ ] Commit `feat: extend truncated price files with a pinned yahoo snapshot`, push, CI.
