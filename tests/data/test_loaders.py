@@ -419,12 +419,29 @@ def test_load_returns_flags_gaps(settings, guard):
     assert out["on_session"].all()
 
 
+def _coverage_frame(tickers: list[str]) -> pd.DataFrame:
+    """A results/coverage.parquet with the real file's columns (CCC-style members may lack a
+    price file: coverage has no price column, membership comes from constituents)."""
+    n = len(tickers)
+    ts = pd.Timestamp("2020-01-02")
+    return pd.DataFrame(
+        {
+            "ticker": tickers,
+            "days_member": np.full(n, 100, dtype="int64"),
+            "days_with_news": np.full(n, 50, dtype="int64"),
+            "frac_days_with_news": np.full(n, 0.5),
+            "first_news": pd.Series([ts] * n, dtype="datetime64[ns]"),
+            "last_news": pd.Series([ts] * n, dtype="datetime64[ns]"),
+            "frac_days_with_news_all_external": np.full(n, 0.4),
+            "frac_days_with_news_nasdaq": np.full(n, 0.1),
+        }
+    )
+
+
 def test_price_gaps_command_writes_artifact(tmp_path, monkeypatch):
     root = _cli_repo(tmp_path, monkeypatch)
     (root / "results").mkdir()
-    pd.DataFrame(
-        {"ticker": ["AAA", "BBB", "CCC"], "has_price_file": [True, True, False]}
-    ).to_parquet(root / "results" / "coverage.parquet")
+    _coverage_frame(["AAA", "BBB", "CCC"]).to_parquet(root / "results" / "coverage.parquet")
     p = root / "data" / "processed" / "prices" / "BBB.parquet"
     df = pd.read_parquet(p)
     df = df.drop(index=1)  # miss 2021-12-29, a session

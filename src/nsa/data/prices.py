@@ -273,9 +273,10 @@ def daily_returns(prices: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataFr
     Gaps are never filled. ``gap_sessions`` is the number of NYSE sessions (from ``sessions``)
     strictly between the previous row's date and this row's date, per ticker (0 on the first
     row). ``ret_cc`` is still computed across a gap, but ``ret_cc_valid`` is False when
-    ``gap_sessions > 0``, when either adj_close is missing, and on the first row. ``on_session``
-    is False for rows dated on a non-session day (kept, not dropped). Weekends and holidays are
-    not gaps because they are not sessions.
+    ``gap_sessions > 0``, when either adj_close is missing, on the first row, and on a row with
+    ``on_session`` False (dated on a non-session day; kept, not dropped). ``ret_co_valid`` applies
+    the same rules to ``ret_co`` (so it is also False when the open is missing). Weekends and
+    holidays are not gaps because they are not sessions.
 
     ``sessions`` must cover every date in ``prices`` (:func:`sessions_covering` builds one);
     otherwise ``ValueError``. Raises ``ValueError`` on a duplicate (ticker_raw, date). The output
@@ -303,8 +304,10 @@ def daily_returns(prices: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataFr
     out["ret_oc"] = np.log(df["adj_close"] / adj_open)
     out["ret_co"] = np.log(adj_open / prev_adj_close)
     out["gap_sessions"] = np.where(first, 0, np.maximum(between, 0)).astype("int64")
-    out["ret_cc_valid"] = (out["gap_sessions"] == 0) & out["ret_cc"].notna() & ~first
     out["on_session"] = df["date"].isin(sess)
+    clean = (out["gap_sessions"] == 0) & ~first & out["on_session"]
+    out["ret_cc_valid"] = clean & out["ret_cc"].notna()
+    out["ret_co_valid"] = clean & out["ret_co"].notna()
     out = out.sort_index()  # back to input order (df had a fresh 0..n-1 index)
     out.index = prices.index
     return out

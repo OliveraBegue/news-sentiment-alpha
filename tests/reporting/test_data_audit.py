@@ -384,3 +384,22 @@ def test_collect_audit_inputs(tmp_path):
             "n_distinct_headlines": 2,
         }
     ]
+
+
+def test_render_omits_parentheses_when_no_ticker_is_empty(tmp_path):
+    res, manifest, tmap = _fixture_results(tmp_path / "e")
+    rep_path = res / "ingest_prices_report.json"
+    rep = json.loads(rep_path.read_text())
+    rep["tickers_empty"] = []
+    rep_path.write_text(json.dumps(rep))
+    out_md = tmp_path / "e" / "out.md"
+    render_data_audit(
+        res,
+        out_md,
+        tmp_path / "e" / "figs",
+        manifest_path=manifest,
+        ticker_map_path=tmap,
+        report_date=date(2026, 12, 1),
+    )
+    text = out_md.read_text(encoding="utf-8")
+    assert "0 tickers had no valid row;" in text and "()" not in text

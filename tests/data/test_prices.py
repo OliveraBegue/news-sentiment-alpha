@@ -429,3 +429,21 @@ def test_dates_outside_sessions_raise():
     df = _frame("AAA", [100.0, 101.0])
     with pytest.raises(ValueError, match="sessions"):
         daily_returns(df, trading_sessions(date(2020, 1, 3), date(2020, 1, 31)))
+
+
+def test_ret_co_valid_flags():
+    # Row 0 first; row 2 misses its open; row 3 follows a missed session (01-07 Tue after 01-03).
+    df = _frame("AAA", [100.0, 101.0, 102.0, 103.0])
+    df["date"] = pd.to_datetime(["2020-01-02", "2020-01-03", "2020-01-06", "2020-01-08"])
+    df.loc[2, "open"] = np.nan
+    r = daily_returns(df, SESSIONS)
+    assert r["ret_co_valid"].tolist() == [False, True, False, False]
+
+
+def test_off_session_rows_are_not_valid():
+    df = _frame("AAA", [100.0, 101.0, 102.0])
+    df["date"] = pd.to_datetime(["2020-01-02", "2020-01-03", "2020-01-04"])  # Saturday
+    r = daily_returns(df, SESSIONS)
+    assert r["on_session"].tolist() == [True, True, False]
+    assert r["ret_cc_valid"].tolist() == [False, True, False]
+    assert r["ret_co_valid"].tolist() == [False, True, False]

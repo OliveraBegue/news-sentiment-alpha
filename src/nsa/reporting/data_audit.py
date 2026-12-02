@@ -192,6 +192,11 @@ def _n(x: float) -> str:
     return f"{int(x):,}"
 
 
+def _paren_list(items: list[str]) -> str:
+    """`` (a, b)`` for a non-empty list, nothing for an empty one."""
+    return f" ({', '.join(items)})" if items else ""
+
+
 def _pct(x: float, digits: int = 1) -> str:
     return f"{100 * x:.{digits}f}%"
 
@@ -694,8 +699,8 @@ def render_data_audit(
         f"{_n(prices['rows_rejected_duplicate_date'])} for duplicate dates; a further "
         f"{_n(prices['rows_open_set_nan'])} rows with a non-positive open were kept with the "
         "open set to missing). "
-        f"{len(prices['tickers_empty'])} tickers had no valid row "
-        f"({', '.join(prices['tickers_empty'])}); {_n(prices['files_skipped'])} files were "
+        f"{len(prices['tickers_empty'])} tickers had no valid row"
+        f"{_paren_list(prices['tickers_empty'])}; {_n(prices['files_skipped'])} files were "
         "unreadable."
     )
     w("")
