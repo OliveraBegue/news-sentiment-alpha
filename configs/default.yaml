@@ -46,3 +46,8 @@ text:
   lm_dictionary_sha256: null
   # Placeholder until Task 7 measures the repeated-headline distribution.
   repeated_headline_max_tickers: 3
+
+prices:
+  # FNSPID splices two downloads on these dates (adjustment bases differ on either side; see
+  # docs/data_notes.md). load_returns marks ret_cc and ret_co invalid on them for every file.
+  vendor_splice_dates: [2015-01-02, 2020-07-06]

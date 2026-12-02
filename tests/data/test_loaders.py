@@ -290,6 +290,7 @@ def _cli_repo(tmp_path: Path, monkeypatch) -> Path:
         ["data", "price-gaps"],
         ["data", "listing-segments"],
         ["data", "jump-check"],
+        ["data", "vendor-splices"],
         ["data", "price-rejects"],
         ["data", "ingest-prices"],
         ["report", "data-audit"],

@@ -90,7 +90,7 @@ def test_typo_key_in_dates_is_rejected(tmp_path):
         load_settings(path)
 
 
-@pytest.mark.parametrize("section", ["paths", "news", "sources"])
+@pytest.mark.parametrize("section", ["paths", "news", "sources", "prices"])
 def test_unknown_key_rejected_in_every_section(tmp_path, section):
     path = _write_config(tmp_path)
     cfg = yaml.safe_load(path.read_text())
@@ -144,3 +144,12 @@ def test_config_hash_changes_with_ticker_map(tmp_path):
     (cfg_dir / "ticker_map.yaml").write_text(tm + "\n# extra\nZZZ: ZZZZ\n")
     h2 = config_hash(load_settings(cfg_dir / "default.yaml"))
     assert h1 != h2
+
+
+def test_vendor_splice_dates_configured_and_hashed():
+    s = load_settings()
+    assert s.prices.vendor_splice_dates == [date(2015, 1, 2), date(2020, 7, 6)]
+    changed = s.model_copy(
+        update={"prices": s.prices.model_copy(update={"vendor_splice_dates": []})}
+    )
+    assert config_hash(s) != config_hash(changed)

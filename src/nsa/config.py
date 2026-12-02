@@ -82,6 +82,13 @@ class TextCfg(_StrictModel):
     repeated_headline_max_tickers: int = 3
 
 
+class PricesCfg(_StrictModel):
+    # Dates on which FNSPID splices two downloads with different adjustment bases (prices before
+    # are adjusted as of an earlier download, prices from this date on as of a later one): the
+    # close-to-close and overnight returns of that day are invalid in every file.
+    vendor_splice_dates: list[date] = [date(2015, 1, 2), date(2020, 7, 6)]
+
+
 class Settings(_StrictModel):
     paths: Paths
     dates: Dates
@@ -89,6 +96,7 @@ class Settings(_StrictModel):
     sources: Sources
     gate: GateCfg = GateCfg()
     text: TextCfg = TextCfg()
+    prices: PricesCfg = PricesCfg()
 
 
 def _find_repo_root(config_path: Path) -> Path:

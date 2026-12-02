@@ -41,9 +41,39 @@ spurious overnight returns. The first row per ticker is NaN. Gaps in dates are n
 between the previous row and this one, per ticker) is > 0 there and `ret_cc_valid` is False.
 Weekends and holidays are not gaps. Rows on non-session dates are kept and flagged
 (`on_session = False`). `daily_returns(prices, sessions)` raises on duplicate `(ticker, date)`
-and keeps the input index. `ret_co` (overnight) also spans a gap; only `ret_cc_valid` is
-provided. Per-member gap counts for the study window: `nsa data price-gaps`
-(`results/price_gaps_members.csv`).
+and keeps the input index. `ret_co_valid` applies the same rules to the overnight return (and is
+also False when the open is missing); both flags are False on non-session rows. Per-member gap
+counts for the study window: `nsa data price-gaps` (`results/price_gaps_members.csv`).
+
+`segment_id` numbers listing segments: a new segment starts after more than 20 missed sessions,
+and returns are invalid on a segment's first row. A segment is foreign when it overlaps no S&P 500
+membership of the canonical ticker while a later segment of the same file does (BHF's 2007-2015
+penny stock, CARR's 2017-2018 listing); `load_returns` drops foreign segments by default
+(`nsa data listing-segments`, `results/listing_segments.csv`). Lookbacks must count sessions and
+stop at a segment start.
+
+### Vendor splices (2015-01-02, 2020-07-06)
+
+FNSPID joins downloads made at different times. On a splice date every file switches adjustment
+basis: rows before it carry prices as of an earlier download, rows from it on as of a later one
+(AAPL closes at 364.11 on 2020-07-02, unadjusted for its August 2020 4:1 split, and at 93.46 on
+2020-07-06; GOOG's 2022 20:1 split and MNST's 2023 2:1 split leak back to 2020-07-06 the same way).
+`nsa data vendor-splices` (`results/vendor_splices.csv`) counts, over the development members plus
+FAANG, one-session returns above 10% in absolute value: 23 of 534 on 2015-01-02 against 0 of 534
+on 2014-12-31, and 111 of 413 on 2020-07-06 against 3 of 518 on 2020-07-02.
+
+Rules:
+
+- The dates are configured in `prices.vendor_splice_dates` (part of the config hash).
+  `load_returns` marks `ret_cc` and `ret_co` invalid on them for every file, whether or not Yahoo
+  flags the day (`loaders.invalidate_vendor_splices`; any other consumer of `daily_returns`
+  output must apply it too). Many files have no Yahoo reference at all.
+- Price LEVELS (and probably volume) are on different adjustment bases on either side of a
+  splice date. Level-based features (price, dollar volume, moving averages of prices, 52-week
+  highs) must not span a splice date.
+- `likely_split_k` from the jump check is a diagnostic only. A ratio such as MNST's k=2 on
+  2020-07-06 is a later split leaking backwards (look-ahead in the vendor data), so it must never
+  be used to repair returns or prices.
 
 ### Cross-source check (`nsa data crosscheck-prices`, `nsa data crosscheck-members`)
 
@@ -64,6 +94,12 @@ median correlation. Switching to yfinance would shrink the universe (16 of 30 ra
 tickers missing there). A split/jump consistency check (flag days where the two sources'
 returns differ by more than 1%) is required before returns are used (Plan 2). Figures are
 regenerated in `reports/data_audit.md`.
+
+Jump check (`nsa data jump-check`, Plan 2 Task 5): development members plus FAANG, from one year
+before `dev_start` to the day before the holdout, against Yahoo. Days where the two sources'
+returns differ by more than 1% go to `results/jump_flags.csv`; `load_returns` marks them invalid
+by default. Tickers Yahoo does not return are listed in `results/jump_check_missing.csv`;
+crosscheck-members matches price files by canonical id (the `FB` file serves META).
 
 ## FNSPID news timestamps (`nsa data tz-audit`)
 

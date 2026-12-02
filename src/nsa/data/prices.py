@@ -380,3 +380,55 @@ def compare_sources(a: pd.DataFrame, b: pd.DataFrame) -> pd.DataFrame:
         )
     cols = ["ticker_raw", "n_overlap", "return_corr", "max_abs_ret_diff", "n_days_abs_diff_gt_1pct"]
     return pd.DataFrame(rows, columns=cols)
+
+
+def invalidate_dates(rets: pd.DataFrame, dates: list[date]) -> pd.DataFrame:
+    """Copy of ``rets`` (:func:`daily_returns` output) with ``ret_cc_valid`` and
+    ``ret_co_valid`` False on every row dated on one of ``dates`` (all tickers)."""
+    out = rets.copy()
+    hit = out["date"].isin(pd.DatetimeIndex([pd.Timestamp(d) for d in dates]))
+    out.loc[hit, ["ret_cc_valid", "ret_co_valid"]] = False
+    return out
+
+
+def splice_jump_counts(
+    rets: pd.DataFrame,
+    dates: list[date],
+    sessions: pd.DatetimeIndex,
+    threshold: float = 0.10,
+) -> pd.DataFrame:
+    """How many files jump by more than ``threshold`` (absolute log return) on each date of
+    ``dates`` and on the session before it, among rows with a computable one-session return
+    (``ret_cc`` not NaN, ``gap_sessions == 0``, ``on_session``; validity flags are ignored).
+
+    Columns: ``splice_date, prev_session`` (ISO strings), ``n_returns, n_abs_gt_10pct,
+    prev_n_returns, prev_n_abs_gt_10pct``.
+    """
+    sess = pd.DatetimeIndex(sessions).sort_values()
+    ok = rets["ret_cc"].notna() & (rets["gap_sessions"] == 0) & rets["on_session"]
+    r = rets[ok]
+
+    def counts(day: pd.Timestamp) -> tuple[int, int]:
+        x = r.loc[r["date"] == day, "ret_cc"]
+        return len(x), int((x.abs() > threshold).sum())
+
+    rows = []
+    for d in dates:
+        day = pd.Timestamp(d)
+        i = sess.searchsorted(day, side="left")
+        if i == 0:
+            raise ValueError(f"no session before {d} in sessions")
+        prev = sess[i - 1]
+        n, big = counts(day)
+        pn, pbig = counts(prev)
+        rows.append(
+            {
+                "splice_date": day.date().isoformat(),
+                "prev_session": prev.date().isoformat(),
+                "n_returns": n,
+                "n_abs_gt_10pct": big,
+                "prev_n_returns": pn,
+                "prev_n_abs_gt_10pct": pbig,
+            }
+        )
+    return pd.DataFrame(rows)

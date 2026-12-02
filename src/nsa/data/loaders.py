@@ -24,7 +24,7 @@ import pyarrow.parquet as pq
 
 from nsa.config import Settings
 from nsa.data.download import SP500_FILENAME
-from nsa.data.prices import daily_returns, sessions_covering
+from nsa.data.prices import daily_returns, invalidate_dates, sessions_covering
 from nsa.data.schemas import PriceSchema
 from nsa.data.segments import foreign_rows, listing_segments
 from nsa.data.universe import TickerMap, load_constituents
@@ -144,6 +144,9 @@ def load_returns(
     against the S&P 500 constituents file. Lookbacks must still count sessions and stop at a
     ``segment_id`` change.
 
+    Returns on ``prices.vendor_splice_dates`` are always invalid
+    (:func:`invalidate_vendor_splices`).
+
     ``exclude_jump_flags`` (default) sets ``ret_cc_valid`` and ``ret_co_valid`` to False on the
     (ticker, date) days listed in ``results/jump_flags.csv`` (``nsa data jump-check``: local and
     Yahoo returns disagree); a missing artifact raises ``FileNotFoundError``.
@@ -158,7 +161,17 @@ def load_returns(
     if flags is not None and len(flags):
         hit = pd.MultiIndex.from_frame(rets[["ticker", "date"]]).isin(flags)
         rets.loc[hit, ["ret_cc_valid", "ret_co_valid"]] = False
-    return rets
+    return invalidate_vendor_splices(rets, settings)
+
+
+def invalidate_vendor_splices(rets: pd.DataFrame, settings: Settings) -> pd.DataFrame:
+    """Mark ``ret_cc`` and ``ret_co`` invalid on ``prices.vendor_splice_dates`` for every file.
+
+    FNSPID splices downloads with different adjustment bases on those dates, so the return
+    across the splice is meaningless whether or not Yahoo confirms it. :func:`load_returns`
+    always applies this; other consumers of :func:`daily_returns` output must too.
+    """
+    return invalidate_dates(rets, settings.prices.vendor_splice_dates)
 
 
 def jump_flags_path(settings: Settings) -> Path:

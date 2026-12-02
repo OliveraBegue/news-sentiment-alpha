@@ -140,6 +140,20 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
             }
         ),
     )
+    _write_csv(
+        res / "vendor_splices.csv",
+        pd.DataFrame(
+            {
+                "splice_date": ["2015-01-02", "2020-07-06"],
+                "prev_session": ["2014-12-31", "2020-07-02"],
+                "n_returns": [534, 413],
+                "n_abs_gt_10pct": [23, 111],
+                "prev_n_returns": [534, 518],
+                "prev_n_abs_gt_10pct": [0, 3],
+                "n_files": [587, 587],
+            }
+        ),
+    )
     cov = pd.DataFrame(
         {
             "ticker": ["AAA", "BBB", "CCC", "DDD"],
@@ -306,6 +320,11 @@ def test_render_on_fixture_results(tmp_path):
         text
     )
     assert "bad timestamp format: 3" in text and "date outside the valid range: 1" in text
+    assert (
+        "on 2020-07-06, 111 of 413 one-session returns exceed 10% in absolute value, against 3 "
+        "of 518 on the session before (2020-07-02)" in text
+    )
+    assert "must never be used to repair returns" in text
 
 
 def test_render_raises_when_an_artifact_is_missing(tmp_path):

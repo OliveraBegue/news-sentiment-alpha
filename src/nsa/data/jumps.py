@@ -80,7 +80,8 @@ def fetch_reference(
     """Fetch reference prices in chunks, politely.
 
     Each chunk is retried up to ``retries`` times with a growing pause when ``fetch`` raises;
-    chunks are separated by ``pause`` seconds. Symbols that come back empty are asked once more,
+    a chunk that keeps failing is retried one symbol at a time. Chunks are separated by
+    ``pause`` seconds. Symbols that come back empty are asked once more,
     one at a time (a throttled request can look like a missing symbol). Returns the prices and
     the symbols whose request kept failing (sorted); symbols simply absent from the reference
     are neither in the prices nor in that list.
@@ -95,9 +96,14 @@ def fetch_reference(
                 return
             except Exception:  # noqa: BLE001 - any transport error: back off and retry
                 if i == retries:
-                    failed.extend(chunk)
-                    return
+                    break
                 sleep(pause * (2**i))
+        if len(chunk) == 1:
+            failed.extend(chunk)
+            return
+        for s in chunk:  # one bad symbol must not fail the whole chunk
+            sleep(pause)
+            attempt([s])
 
     for n, i in enumerate(range(0, len(symbols), chunk_size)):
         if n:

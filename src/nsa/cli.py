@@ -390,6 +390,28 @@ def data_listing_segments(ctx: typer.Context) -> None:
     typer.echo(f"wrote {path}")
 
 
+@data_app.command("vendor-splices")
+def data_vendor_splices(ctx: typer.Context) -> None:
+    """Count files whose close-to-close return exceeds 10% in absolute value on each configured
+    vendor splice date (prices.vendor_splice_dates) and on the session before it, over the
+    development members plus FAANG (pre-holdout); writes results/vendor_splices.csv."""
+    from nsa.artifacts import write_artifact
+    from nsa.config import load_settings
+    from nsa.data.loaders import load_returns
+    from nsa.data.prices import sessions_covering, splice_jump_counts
+
+    settings = load_settings()
+    tickers = _members_plus_faang(settings)
+    guard = _holdout_guard(ctx, settings, truncate=True)
+    rets = load_returns(tickers, settings, guard, truncate=True, exclude_jump_flags=False)
+    out = splice_jump_counts(
+        rets, settings.prices.vendor_splice_dates, sessions_covering(rets)
+    ).assign(n_files=len(tickers))
+    path = write_artifact(out, settings.paths.results / "vendor_splices.csv", settings)
+    typer.echo(out.to_string(index=False))
+    typer.echo(f"wrote {path}")
+
+
 @data_app.command("jump-check")
 def data_jump_check(
     ctx: typer.Context,

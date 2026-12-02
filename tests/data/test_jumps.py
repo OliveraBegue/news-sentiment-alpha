@@ -206,3 +206,101 @@ def test_crosscheck_members_matches_by_canonical_id(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     out = pd.read_csv(root / "results" / "price_crosscheck_members.csv")
     assert sorted(out["ticker_raw"]) == ["AAA", "META"]
+
+
+def test_fetch_reference_retries_symbols_alone_after_chunk_failure():
+    calls: list[list[str]] = []
+
+    def fake(symbols, start, end):
+        calls.append(list(symbols))
+        if "BAD" in symbols:
+            raise RuntimeError("one bad symbol breaks the whole chunk")
+        return pd.concat([_px(s, [1.0, 2.0]) for s in symbols], ignore_index=True)
+
+    out, failed = fetch_reference(
+        ["A", "BAD", "C"],
+        date(2020, 1, 1),
+        date(2020, 1, 2),
+        fetch=fake,
+        chunk_size=3,
+        retries=1,
+        pause=0,
+        sleep=lambda s: None,
+    )
+    assert sorted(out["ticker_raw"].unique()) == ["A", "C"]
+    assert failed == ["BAD"]
+    assert ["A"] in calls and ["C"] in calls
+
+
+# --------------------------------------------------------------------------- vendor splices
+
+
+def test_load_returns_invalidates_vendor_splice_dates_without_yahoo_flag(tmp_path):
+    from datetime import date as _date
+
+    from nsa.data.loaders import invalidate_vendor_splices
+
+    s = _settings(tmp_path)
+    s = s.model_copy(
+        update={
+            "prices": s.prices.model_copy(
+                update={"vendor_splice_dates": [_date.fromisoformat(DATES[2])]}
+            )
+        }
+    )
+    _write_prices(s, {"AAA": DATES[:4]})  # no jump flag for AAA at all
+    guard = guard_from_settings(s)
+    r = load_returns(["AAA"], s, guard, truncate=True)
+    assert r["ret_cc_valid"].tolist() == [False, True, False, True]
+    assert r["ret_co_valid"].tolist() == [False, True, False, True]
+    raw = load_returns(["AAA"], s, guard, truncate=True, exclude_jump_flags=False)
+    assert not raw["ret_cc_valid"].iloc[2]  # applies regardless of the Yahoo flags
+    again = invalidate_vendor_splices(raw.assign(ret_cc_valid=True), s)
+    assert again["ret_cc_valid"].tolist() == [True, True, False, True]
+
+
+def test_splice_jump_counts():
+    from nsa.data.calendar import trading_sessions
+    from nsa.data.prices import daily_returns, splice_jump_counts
+
+    a = _px("AAA", [100.0, 101.0, 30.0, 30.5])  # -120% on DATES[2]
+    b = _px("BBB", [100.0, 101.0, 102.0, 103.0])
+    sessions = trading_sessions(date(2019, 12, 1), date(2020, 2, 28))
+    rets = daily_returns(pd.concat([a, b], ignore_index=True), sessions)
+    out = splice_jump_counts(rets, [date.fromisoformat(DATES[2])], sessions)
+    assert out.to_dict("records") == [
+        {
+            "splice_date": DATES[2],
+            "prev_session": DATES[1],
+            "n_returns": 2,
+            "n_abs_gt_10pct": 1,
+            "prev_n_returns": 2,
+            "prev_n_abs_gt_10pct": 0,
+        }
+    ]
+
+
+def test_vendor_splices_command(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from nsa.cli import app
+
+    root = _cli_with_members(tmp_path, monkeypatch, ["AAA", "BBB"])
+    p = root / "data" / "processed" / "prices" / "AAA.parquet"
+    df = pd.read_parquet(p)
+    df.loc[2:, ["close", "adj_close"]] /= 4  # level break on 2021-12-30
+    df.to_parquet(p, index=False)
+    cfg = root / "configs" / "default.yaml"
+    cfg.write_text(
+        cfg.read_text(encoding="utf-8").replace("[2015-01-02, 2020-07-06]", "[2021-12-30]"),
+        encoding="utf-8",
+    )
+    result = CliRunner().invoke(app, ["data", "vendor-splices"])
+    assert result.exit_code == 0, result.output
+    out = pd.read_csv(root / "results" / "vendor_splices.csv")
+    assert out[["splice_date", "n_returns", "n_abs_gt_10pct", "prev_n_abs_gt_10pct"]].to_dict(
+        "records"
+    ) == [
+        {"splice_date": "2021-12-30", "n_returns": 2, "n_abs_gt_10pct": 1, "prev_n_abs_gt_10pct": 0}
+    ]
+    assert out["n_files"].tolist() == [2]

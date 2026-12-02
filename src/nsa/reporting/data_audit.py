@@ -69,6 +69,7 @@ REQUIRED_ARTIFACTS = [
     "news_by_year_source.csv",
     "member_price_availability.csv",
     "megacap_news_by_source.csv",
+    "vendor_splices.csv",
 ]
 FIG_NAMES = {
     "by_year": "news_rows_by_year_source.png",
@@ -736,6 +737,28 @@ def render_data_audit(
         "(`nsa data price-gaps`). Counts per ticker, year and reason come from "
         "`nsa data price-rejects` (`results/price_rejects.csv`), which rescans the price ZIP "
         "with the ingestion code."
+    )
+    w("")
+    splices = pd.read_csv(res / "vendor_splices.csv", dtype={"splice_date": str})
+    splice_s = "; ".join(
+        f"on {r.splice_date}, {_n(r.n_abs_gt_10pct)} of {_n(r.n_returns)} one-session "
+        f"returns exceed 10% in absolute value, against {_n(r.prev_n_abs_gt_10pct)} of "
+        f"{_n(r.prev_n_returns)} on the session before ({r.prev_session})"
+        for r in splices.itertuples(index=False)
+    )
+    w(
+        "**Vendor splices.** FNSPID joins downloads made at different times, so prices on either "
+        "side of a splice date are on different adjustment bases (for example AAPL closes at "
+        "364.11 on 2020-07-02 and at 93.46 on 2020-07-06, already adjusted for its August 2020 "
+        "split). Over the "
+        f"{_n(splices['n_files'].iloc[0]) if len(splices) else '0'} development members and "
+        f"FAANG (`nsa data vendor-splices`, `results/vendor_splices.csv`): {splice_s}. "
+        "`load_returns` marks the close-to-close and overnight returns of every file invalid on "
+        "these dates (`prices.vendor_splice_dates` in the config), whether or not Yahoo flags "
+        "them. Price levels, and probably volume, must not be compared across a splice date, so "
+        "level-based features must not span one. The jump check's `likely_split_k` is only a "
+        "diagnostic: a ratio such as MNST's k=2 on 2020-07-06 is its 2023 split leaking "
+        "backwards, and it must never be used to repair returns."
     )
     w("")
     w(
