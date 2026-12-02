@@ -328,6 +328,50 @@ def data_price_gaps(ctx: typer.Context) -> None:
     typer.echo(f"wrote {path}")
 
 
+FAANG = ("AAPL", "AMZN", "META", "NFLX", "GOOGL")
+
+
+def _members_plus_faang(settings) -> list[str]:
+    """Canonical ids of development-period S&P 500 members (results/coverage.parquet) that have
+    a price file, plus the five FAANG names; sorted."""
+    from datetime import date
+
+    import pandas as pd
+
+    from nsa.data.loaders import price_files, prices_dir, ticker_map
+
+    cov = pd.read_parquet(settings.paths.results / "coverage.parquet")  # loader-exempt: results/
+    tmap = ticker_map(settings)
+    priced = {tmap.canonical(stem, date.min) for stem in price_files(prices_dir(settings))}
+    wanted = {tmap.canonical(t, date.min) for t in [*cov["ticker"], *FAANG]}
+    return sorted(wanted & priced)
+
+
+@data_app.command("listing-segments")
+def data_listing_segments(ctx: typer.Context) -> None:
+    """Listing segments (split at gaps of more than 20 missed sessions) of every development
+    member's price file plus FAANG, pre-holdout only; foreign segments are an unrelated earlier
+    company using the same symbol. Writes results/listing_segments.csv."""
+    from nsa.artifacts import write_artifact
+    from nsa.config import load_settings
+    from nsa.data.loaders import load_returns, segment_table
+
+    settings = load_settings()
+    tickers = _members_plus_faang(settings)
+    guard = _holdout_guard(ctx, settings, truncate=True)
+    rets = load_returns(tickers, settings, guard, truncate=True, exclude_foreign_segments=False)
+    seg = segment_table(rets, settings)
+    seg = seg.assign(start=seg["start"].dt.date, end=seg["end"].dt.date)
+    path = write_artifact(seg, settings.paths.results / "listing_segments.csv", settings)
+    foreign = seg[seg["foreign"]]
+    typer.echo(
+        f"tickers={len(tickers)} files={seg['ticker_raw'].nunique()} segments={len(seg)} "
+        f"multi_segment_files={int((seg.groupby('ticker_raw').size() > 1).sum())} "
+        f"foreign_segments={len(foreign)} foreign_rows={int(foreign['n_rows'].sum())}"
+    )
+    typer.echo(f"wrote {path}")
+
+
 @data_app.command("tz-audit")
 def data_tz_audit(
     ctx: typer.Context,

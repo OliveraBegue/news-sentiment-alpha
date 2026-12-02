@@ -23,9 +23,11 @@ import pandas as pd
 import pyarrow.parquet as pq
 
 from nsa.config import Settings
+from nsa.data.download import SP500_FILENAME
 from nsa.data.prices import daily_returns, sessions_covering
 from nsa.data.schemas import PriceSchema
-from nsa.data.universe import TickerMap
+from nsa.data.segments import foreign_rows, listing_segments
+from nsa.data.universe import TickerMap, load_constituents
 from nsa.validation.holdout import HoldoutGuard
 
 # Columns stored in data/processed/news (``year`` is the hive partition key).
@@ -129,17 +131,43 @@ def load_returns(
     guard: HoldoutGuard,
     *,
     truncate: bool = False,
+    exclude_foreign_segments: bool = True,
 ) -> pd.DataFrame:
     """``daily_returns`` over :func:`load_prices` (same guard semantics), with ``ticker`` first.
 
     Sessions come from the NYSE calendar over the loaded date range, so gaps are measured only
     within the data actually loaded (never beyond the holdout cut).
+
+    ``exclude_foreign_segments`` (default) drops the rows of foreign listing segments (an
+    unrelated earlier company that used the same symbol; see :mod:`nsa.data.segments`), judged
+    against the S&P 500 constituents file. Lookbacks must still count sessions and stop at a
+    ``segment_id`` change.
     """
     prices = load_prices(tickers, settings, guard, truncate=truncate)
     rets = daily_returns(prices, sessions_covering(prices))
     canon = prices.drop_duplicates("ticker_raw").set_index("ticker_raw")["ticker"]
     rets.insert(0, "ticker", rets["ticker_raw"].map(canon))
+    if exclude_foreign_segments and len(rets):
+        rets = rets[~foreign_rows(rets, segment_table(rets, settings))]
     return rets
+
+
+def constituents_path(settings: Settings) -> Path:
+    return settings.paths.raw / "sp500" / SP500_FILENAME
+
+
+def segment_table(rets: pd.DataFrame, settings: Settings) -> pd.DataFrame:
+    """:func:`~nsa.data.segments.listing_segments` of ``rets`` (as :func:`load_returns` returns
+    them) against S&P 500 membership from the constituents file over the sessions of ``rets``."""
+    from nsa.data.coverage import membership_panel  # coverage imports this module
+
+    path = constituents_path(settings)
+    if not path.is_file():
+        raise FileNotFoundError(f"missing constituents file: {path}")
+    membership = membership_panel(
+        load_constituents(path), sessions_covering(rets), ticker_map(settings)
+    )
+    return listing_segments(rets, membership)
 
 
 # --------------------------------------------------------------------------------------------

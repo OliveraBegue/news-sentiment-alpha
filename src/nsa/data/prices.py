@@ -262,6 +262,10 @@ def sessions_covering(prices: pd.DataFrame, margin_days: int = 14) -> pd.Datetim
     return trading_sessions((lo - margin).date(), (hi + margin).date())
 
 
+# More missed sessions than this between two rows starts a new listing segment.
+SEGMENT_GAP_SESSIONS = 20
+
+
 def daily_returns(prices: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataFrame:
     """Per-ticker log returns that only use the current and previous rows.
 
@@ -277,6 +281,10 @@ def daily_returns(prices: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataFr
     ``on_session`` False (dated on a non-session day; kept, not dropped). ``ret_co_valid`` applies
     the same rules to ``ret_co`` (so it is also False when the open is missing). Weekends and
     holidays are not gaps because they are not sessions.
+
+    ``segment_id`` (0, 1, ... per ticker_raw) numbers listing segments: a new segment starts
+    after more than :data:`SEGMENT_GAP_SESSIONS` missed sessions (a reused ticker or a long
+    halt). Returns are never valid on a segment's first row.
 
     ``sessions`` must cover every date in ``prices`` (:func:`sessions_covering` builds one);
     otherwise ``ValueError``. Raises ``ValueError`` on a duplicate (ticker_raw, date). The output
@@ -305,7 +313,9 @@ def daily_returns(prices: pd.DataFrame, sessions: pd.DatetimeIndex) -> pd.DataFr
     out["ret_co"] = np.log(adj_open / prev_adj_close)
     out["gap_sessions"] = np.where(first, 0, np.maximum(between, 0)).astype("int64")
     out["on_session"] = df["date"].isin(sess)
-    clean = (out["gap_sessions"] == 0) & ~first & out["on_session"]
+    seg_start = first | (out["gap_sessions"] > SEGMENT_GAP_SESSIONS)
+    out["segment_id"] = seg_start.astype("int64").groupby(df["ticker_raw"]).cumsum() - 1
+    clean = (out["gap_sessions"] == 0) & ~seg_start & out["on_session"]
     out["ret_cc_valid"] = clean & out["ret_cc"].notna()
     out["ret_co_valid"] = clean & out["ret_co"].notna()
     out = out.sort_index()  # back to input order (df had a fresh 0..n-1 index)

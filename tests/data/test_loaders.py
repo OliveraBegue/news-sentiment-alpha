@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 from nsa.cli import app
 from nsa.config import Settings, config_hash, load_settings
 from nsa.data import loaders
+from nsa.data.download import SP500_FILENAME
 from nsa.data.loaders import (
     load_factors,
     load_news,
@@ -43,7 +44,25 @@ def _settings(root: Path) -> Settings:
     (root / "configs" / "ticker_map.yaml").write_text(
         "renames:\n  - {from: FB, to: META, since: 2022-06-09}\n", encoding="utf-8"
     )
-    return s.model_copy(update={"paths": paths})
+    s = s.model_copy(update={"paths": paths})
+    # load_returns excludes foreign listing segments and Yahoo jump flags by default: give it a
+    # constituents file (no member among the test tickers) and an empty jump-flag artifact.
+    _write_constituents(s, [("2000-01-03", "ZZZZ")])
+    _write_jump_flags(s, [])
+    return s
+
+
+def _write_constituents(s: Settings, snapshots: list[tuple[str, str]]) -> None:
+    path = s.paths.raw / "sp500" / SP500_FILENAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = ["date,tickers", *(f'{d},"{tickers}"' for d, tickers in snapshots)]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+
+def _write_jump_flags(s: Settings, rows: list[tuple[str, str]]) -> None:
+    s.paths.results.mkdir(parents=True, exist_ok=True)
+    df = pd.DataFrame(rows, columns=["ticker", "date"])
+    df.to_csv(s.paths.results / "jump_flags.csv", index=False)
 
 
 def _price_frame(stem: str, dates: list[str], base: float = 10.0) -> pd.DataFrame:
@@ -269,6 +288,7 @@ def _cli_repo(tmp_path: Path, monkeypatch) -> Path:
         ["data", "crosscheck-members"],
         ["data", "tz-audit"],
         ["data", "price-gaps"],
+        ["data", "listing-segments"],
         ["data", "price-rejects"],
         ["data", "ingest-prices"],
         ["report", "data-audit"],
