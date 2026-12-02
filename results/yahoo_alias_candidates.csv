@@ -1,0 +1,23 @@
+ticker,yahoo_symbol,n_overlap,corr,first,last,accepted,note
+ABC,COR,2893,0.9991666120567002,2009-01-05,2020-07-02,True,built-in candidate
+ADS,BFH,2893,0.9999930488907622,2009-01-05,2020-07-02,True,built-in candidate
+ANTM,ELV,2893,0.9999952884510783,2009-01-05,2020-07-02,True,built-in candidate
+BLL,BALL,2893,0.9996576620534416,2009-01-05,2020-07-02,True,built-in candidate
+CDAY,DAY,0,,,,False,built-in candidate; yahoo empty: empty response
+COG,CTRA,0,,,,False,built-in candidate; yahoo empty: empty response
+CTL,LUMN,2893,0.9997274066902723,2009-01-05,2020-07-02,True,built-in candidate
+DISCA,WBD,0,,,,False,built-in candidate; yahoo empty: empty response
+DISCK,WBD,0,,,,False,built-in candidate; yahoo empty: empty response
+FBHS,FBIN,2147,0.9999898496829728,2011-09-19,2020-04-01,True,built-in candidate
+FLT,CPAY,2778,1.0,2010-12-16,2021-12-31,True,built-in candidate
+GPS,GAP,2884,0.9996109432164033,2009-01-05,2020-06-19,True,built-in candidate
+HFC,DINO,2893,0.998861284220898,2009-01-05,2020-07-02,True,built-in candidate
+LB,BBWI,2893,0.9995812900456501,2009-01-05,2020-07-02,True,built-in candidate
+MMC,MRSH,2884,0.9999578727025287,2009-01-05,2020-06-19,True,built-in candidate
+MYL,VTRS,2893,0.9999999999686634,2009-01-05,2020-07-02,True,built-in candidate
+NLOK,GEN,333,0.9998358319349624,2019-03-11,2020-07-02,True,built-in candidate
+NLOK,SYMC,0,,,,False,ticker-map rename; yahoo empty: empty response
+PEAK,DOC,3270,0.9824558970595643,2009-01-05,2021-12-31,False,built-in candidate
+PEAK,HCP,0,,,,False,ticker-map rename; yahoo empty: empty response
+RE,EG,2893,0.9999691233658603,2009-01-05,2020-07-02,True,built-in candidate
+WYND,TNL,1384,0.9996322870807265,2015-01-05,2020-07-02,True,built-in candidate

@@ -481,3 +481,20 @@ def test_yahoo_aliases_propose_command(tmp_path, monkeypatch):
     out = pd.read_csv(root / "results" / "yahoo_alias_candidates.csv").set_index("ticker")
     assert out.loc["AAA", "accepted"] and not out.loc["BBB", "accepted"]
     assert "  AAA: NEWA" in result.output and "BBB: NEWB" not in result.output
+
+
+def test_fetch_yfinance_keeps_the_logged_reason_for_an_empty_symbol(monkeypatch):
+    import logging
+
+    import yfinance
+
+    from nsa.data.prices import fetch_yfinance, yfinance_error
+
+    def fake_download(ticker, **kwargs):
+        logging.getLogger("yfinance").error("$%s: possibly delisted; no timezone found", ticker)
+        return pd.DataFrame()
+
+    monkeypatch.setattr(yfinance, "download", fake_download)
+    out = fetch_yfinance(["GONE"], date(2020, 1, 1), date(2020, 1, 31))
+    assert out.empty
+    assert yfinance_error("GONE") == "possibly delisted; no timezone found"

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import logging
 import zipfile
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field
@@ -221,28 +222,47 @@ def yfinance_error(symbol: str) -> str | None:
     return _YF_ERRORS.get(symbol)
 
 
+class _LogCapture(logging.Handler):
+    """Collects the messages yfinance logs (its per-symbol failure reasons)."""
+
+    def __init__(self) -> None:
+        super().__init__(level=logging.DEBUG)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+
 def fetch_yfinance(tickers: list[str], start: date, end: date) -> pd.DataFrame:
     """Download daily bars from yfinance with ``auto_adjust=False``; ``end`` is inclusive.
 
-    A symbol that comes back empty is skipped; yfinance's error text for it is kept for
-    :func:`yfinance_error`."""
+    A symbol that comes back empty is skipped; the reason yfinance logs for it (e.g. "possibly
+    delisted; no timezone found") is kept for :func:`yfinance_error`."""
     import yfinance as yf
-    import yfinance.shared as yf_shared
 
     frames = []
     for ticker in tickers:
         _YF_ERRORS.pop(ticker, None)
-        raw = yf.download(
-            ticker,
-            start=start.isoformat(),
-            end=(end + timedelta(days=1)).isoformat(),
-            auto_adjust=False,
-            progress=False,
-            multi_level_index=False,
-        )
+        capture = _LogCapture()
+        yf_logger = logging.getLogger("yfinance")
+        yf_logger.addHandler(capture)
+        try:
+            raw = yf.download(
+                ticker,
+                start=start.isoformat(),
+                end=(end + timedelta(days=1)).isoformat(),
+                auto_adjust=False,
+                progress=False,
+                multi_level_index=False,
+            )
+        finally:
+            yf_logger.removeHandler(capture)
         if raw is None or raw.empty:
-            errors = getattr(yf_shared, "_ERRORS", {}) or {}
-            _YF_ERRORS[ticker] = str(errors.get(ticker) or "empty response").strip()
+            said = [m for m in capture.messages if ticker in m] or capture.messages
+            text = said[-1] if said else "empty response"
+            for prefix in (f"${ticker}:", f"['{ticker}']:"):
+                text = text.replace(prefix, "")
+            _YF_ERRORS[ticker] = " ".join(text.split())
             continue
         df = raw.reset_index().rename(
             columns={

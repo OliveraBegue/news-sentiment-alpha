@@ -104,3 +104,41 @@ notes:
   CEG: Old Constellation Energy Group until 2012, a different company from the 2022 CEG.
   BRK.B: News exists (BRK.B, BRK.A); no price file under any BRK/BRK-B/BRK_B variant.
   BF.B: News exists (BF.B, BF.A); no price file under any BF.B variant.
+
+# Yahoo Finance symbols for companies Yahoo serves under a later symbol (canonical id -> Yahoo
+# symbol). Used only to fetch Yahoo bars (jump check, price extension). Each entry is accepted
+# on evidence from `nsa data yahoo-aliases --propose` (results/yahoo_alias_candidates.csv):
+# Pearson correlation of FNSPID vs Yahoo close-to-close returns > 0.99 on >= 60 common valid
+# pre-holdout days (vendor splice dates excluded). Rejected 2026-12-02: PEAK -> DOC (corr
+# 0.9825 on 3270 days); no Yahoo data for COG -> CTRA, CDAY -> DAY, DISCA/DISCK -> WBD.
+yahoo_aliases:
+  # corr 0.9992 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  ABC: COR
+  # corr 1.0000 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  ADS: BFH
+  # corr 1.0000 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  ANTM: ELV
+  # corr 0.9997 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  BLL: BALL
+  # corr 0.9997 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  CTL: LUMN
+  # corr 1.0000 on 2147 days 2011-09-19..2020-04-01 (nsa data yahoo-aliases --propose, 2026-12-02)
+  FBHS: FBIN
+  # corr 1.0000 on 2778 days 2010-12-16..2021-12-31 (nsa data yahoo-aliases --propose, 2026-12-02)
+  FLT: CPAY
+  # corr 0.9996 on 2884 days 2009-01-05..2020-06-19 (nsa data yahoo-aliases --propose, 2026-12-02)
+  GPS: GAP
+  # corr 0.9989 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  HFC: DINO
+  # corr 0.9996 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  LB: BBWI
+  # corr 1.0000 on 2884 days 2009-01-05..2020-06-19 (nsa data yahoo-aliases --propose, 2026-12-02)
+  MMC: MRSH
+  # corr 1.0000 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  MYL: VTRS
+  # corr 0.9998 on 333 days 2019-03-11..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  NLOK: GEN
+  # corr 1.0000 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  RE: EG
+  # corr 0.9996 on 1384 days 2015-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  WYND: TNL
