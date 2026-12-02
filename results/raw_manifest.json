@@ -40,5 +40,684 @@
     "revision": "a2430f2af0c79ddf0748e91de11bdeb1616ab5a7",
     "sha256": "36326709d46d6cd25834de5df457b16f5f96fad3a06b9beac28f7b88aa0b0d54",
     "bytes": 5530907
+  },
+  {
+    "file": "yahoo/2026-12-02/AMCR.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "6802a4e66d00f74051ca97bb19576ea78d67897019385a396a91a1ab1367859f",
+    "bytes": 18547
+  },
+  {
+    "file": "yahoo/2026-12-02/AMP.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "9e9a9c2c6e84dcdf205b4b4af6a28032bc7baa554acf407bc0e564163f929f05",
+    "bytes": 26898
+  },
+  {
+    "file": "yahoo/2026-12-02/BAC.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "2813ab9d4ba72ff0351f2e890de6c6cb272feec3bd2e8135411b355274739729",
+    "bytes": 23502
+  },
+  {
+    "file": "yahoo/2026-12-02/BDX.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "4e741b2e306e022bf656ded512652649a2bd1b6dac36a79868547c0aaa6dabd3",
+    "bytes": 26242
+  },
+  {
+    "file": "yahoo/2026-12-02/BIO.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "1176e32da498571ab14d0ed1daf66440d865a31ecece320ebe26af5eef152aab",
+    "bytes": 26707
+  },
+  {
+    "file": "yahoo/2026-12-02/BLK.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "67bd761a6fb53106ffd2c80c3e8e7f649242cdd7b4d0dce117612ddf7b026a12",
+    "bytes": 26864
+  },
+  {
+    "file": "yahoo/2026-12-02/BMY.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "9b46daa2aa86fbeacb33acce4ae4f29c9fb65c3bf6f6361c595f321294d12c92",
+    "bytes": 22636
+  },
+  {
+    "file": "yahoo/2026-12-02/CCL.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "947b0a99d97b62e7f5b1c017c9903886d27e61e081dc38c518cb135812ea335d",
+    "bytes": 23139
+  },
+  {
+    "file": "yahoo/2026-12-02/CDW.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "8daae2b74b390a3c48f46588747e4d0df9cf1b7b39283650f84d8dab0738d9cb",
+    "bytes": 24039
+  },
+  {
+    "file": "yahoo/2026-12-02/CNC.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "1ad121ba81d63a84ba56c63d2d73fb11ff37c75ce951c22a60dbd3f5c41fd926",
+    "bytes": 23153
+  },
+  {
+    "file": "yahoo/2026-12-02/CSCO.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "4ae448d1259358e939a6c5a4442b1c7d392cb52dde7fd92f9779cbd3419ed229",
+    "bytes": 26310
+  },
+  {
+    "file": "yahoo/2026-12-02/CVS.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "f214f7b66a3082b355d1a8b59a513a59c5c4f3eacbcd36f591738d6f9c09d038",
+    "bytes": 26370
+  },
+  {
+    "file": "yahoo/2026-12-02/DG.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "2a12cc9adfeb5138bdf76b8d17c1e5670bb8b5537cf3896390297a923631bcc1",
+    "bytes": 26442
+  },
+  {
+    "file": "yahoo/2026-12-02/DLR.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "8cb385fb7179b196d87600db16832082409978cc1b74ac90ab0edbae8c1a7be1",
+    "bytes": 23650
+  },
+  {
+    "file": "yahoo/2026-12-02/EQIX.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "57dedce43c86ab68cc11fa8dd7fb034c550c8c89857fad53190027aab3c9dd0b",
+    "bytes": 26649
+  },
+  {
+    "file": "yahoo/2026-12-02/ETSY.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "687d3d3427c7504f64feabc2e905e476be3d4bd49f70c32f40a7dca3e0c77c43",
+    "bytes": 24277
+  },
+  {
+    "file": "yahoo/2026-12-02/EXPD.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "887f756cfc152467209e0c4cac79e79abd64c836c5db2a034adc22b953588282",
+    "bytes": 26229
+  },
+  {
+    "file": "yahoo/2026-12-02/FCX.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "845004c3d3e4943e172a67998a5119da730be7500b2271fad0c3023f84b9f9bc",
+    "bytes": 26672
+  },
+  {
+    "file": "yahoo/2026-12-02/FE.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "d1f67d0b0da7bcfe39dfee67ede987cecab336d569803351d5ecffa5c4979167",
+    "bytes": 25338
+  },
+  {
+    "file": "yahoo/2026-12-02/FISV.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "8cf2bef491626f471812236253b54153bf6ae16f04c680039a26e4297a5aa43c",
+    "bytes": 23120
+  },
+  {
+    "file": "yahoo/2026-12-02/GD.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "4686717cea21dc05cccf1ccac4233031b638897427241099b5d95d11105da9d3",
+    "bytes": 23886
+  },
+  {
+    "file": "yahoo/2026-12-02/GOOGL.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "bd407597b46c3fafcd780766005997c546e9f0c03ff78a2176643dac0b8e1acd",
+    "bytes": 27233
+  },
+  {
+    "file": "yahoo/2026-12-02/HD.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "92139cdeb719c261799394f4a13c346f2e246b501ee09b23df07caa44f36a760",
+    "bytes": 24004
+  },
+  {
+    "file": "yahoo/2026-12-02/HII.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "14649fd3f49f50c7758275c4f43cdb7d095f9539016417c82fcf14e945f714a6",
+    "bytes": 23927
+  },
+  {
+    "file": "yahoo/2026-12-02/HLT.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "9045cba89e3c4bc14bb7bb8203cd42eef9cb625b4b421fc1c8809b8274432386",
+    "bytes": 23471
+  },
+  {
+    "file": "yahoo/2026-12-02/HON.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "dfa95b91f9c3721bbcd9538bf737341b75b612a3db2fcd1f0cddeed5fe598cee",
+    "bytes": 24128
+  },
+  {
+    "file": "yahoo/2026-12-02/HSY.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "50aeaae3648ef010fa049fb491d579659de26af2351667a9036edc5e924ce4a4",
+    "bytes": 23182
+  },
+  {
+    "file": "yahoo/2026-12-02/HWM.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "9cd10ed0b0ba252de5d70c06fccd6bb44791f0a445842b0e0e8e975ce8a54e48",
+    "bytes": 22525
+  },
+  {
+    "file": "yahoo/2026-12-02/IDXX.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "4e989459acfb86854055ddb59b18f671f6c45d731a6c8a16a678fc957de58941",
+    "bytes": 23772
+  },
+  {
+    "file": "yahoo/2026-12-02/IEX.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "30d668935b0a117907e22e8ddd7b2603011fd85860da91edc860aea35ce8eb30",
+    "bytes": 23467
+  },
+  {
+    "file": "yahoo/2026-12-02/IFF.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "3caa763ba8213993aa05fc066d4a561fa77ed8b3f0d9adee535da8867b4cc993",
+    "bytes": 26490
+  },
+  {
+    "file": "yahoo/2026-12-02/ILMN.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "e5a99bfc08d00d2f16edd4a32b506033f97202744ff32ec785556866297e68fb",
+    "bytes": 23871
+  },
+  {
+    "file": "yahoo/2026-12-02/INTU.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "56a50842b7b7f4b51a9f1a59537545a7d5b532c9ab90e8867729ed629f8152a1",
+    "bytes": 23880
+  },
+  {
+    "file": "yahoo/2026-12-02/IP.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "69ed744d784edee962f122ea6c6a167943b81c9c5fb251419db099f93db841ae",
+    "bytes": 23561
+  },
+  {
+    "file": "yahoo/2026-12-02/IPGP.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "27e07a927fbca720f3c1e066af33b0bd8614ad66aa10a06e8291cf0d8bce9ea4",
+    "bytes": 26616
+  },
+  {
+    "file": "yahoo/2026-12-02/IQV.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "a2c686849fe42c76386bba250a0590c68dd27944b974facee7999c64c3cac123",
+    "bytes": 23611
+  },
+  {
+    "file": "yahoo/2026-12-02/IR.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "3d84c3341937c619d8c1508d733d0b8e796b20d041982ae0ab6e35ec81d76a4e",
+    "bytes": 22933
+  },
+  {
+    "file": "yahoo/2026-12-02/IRM.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "d7c3aa62bc4489209b898e4f55720f255aa79d0fbb4d5b4ac717451a53a4b55b",
+    "bytes": 22980
+  },
+  {
+    "file": "yahoo/2026-12-02/ISRG.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "60cea2c0a676891e1987e2f1ac9ed968bcdf133eb99302dafa3bfe50fc6cd0ac",
+    "bytes": 24248
+  },
+  {
+    "file": "yahoo/2026-12-02/IT.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "d4c0324d91543b898f4318714e06bac0914c7e45230e02d5dd7bd08037c97d1b",
+    "bytes": 23667
+  },
+  {
+    "file": "yahoo/2026-12-02/ITW.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "2dcd0c12b02b1ef3c8936a2dffc864196dedf96e51402b636e813fb49ac4525d",
+    "bytes": 23600
+  },
+  {
+    "file": "yahoo/2026-12-02/IVZ.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "c72b7bd7c054e3cfac343d9657332a81463b3ad7ed6b23bb0ae46af422032781",
+    "bytes": 25508
+  },
+  {
+    "file": "yahoo/2026-12-02/JKHY.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "974db9f8bf8ea88a7943a4e2b3695bdf384354df1beb85bf4bcdb767715a7b8b",
+    "bytes": 23616
+  },
+  {
+    "file": "yahoo/2026-12-02/KEYS.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "171bbadeb28343fbc53d84c502ae2b1ea27e36d8e6e09ce979d478cf8251e1a6",
+    "bytes": 24002
+  },
+  {
+    "file": "yahoo/2026-12-02/KMX.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "4b98c6a7fe086c0858f23762232ced050ed057b1f6e60569edd65c821bbe9d72",
+    "bytes": 23664
+  },
+  {
+    "file": "yahoo/2026-12-02/KR.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "f0f5660b16ce1a277390176e6d7ddece5983afdada3c094453adee91657bc777",
+    "bytes": 25418
+  },
+  {
+    "file": "yahoo/2026-12-02/LKQ.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "7d5acd7745a15099fcd022f11ebbaf92c15056f4db490d7f8c7dc13e4234fa52",
+    "bytes": 23496
+  },
+  {
+    "file": "yahoo/2026-12-02/MA.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "a36d792d322b11fb344fd615c195df31d05c75c5b6fa105f69653f6b22c7a254",
+    "bytes": 23429
+  },
+  {
+    "file": "yahoo/2026-12-02/MAA.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "51c1ec7fbce268754ee777461358ecf07f894176323281c34ce2f42687919d4a",
+    "bytes": 23989
+  },
+  {
+    "file": "yahoo/2026-12-02/MAR.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "367fd62916399944a39cc5a14fb4b830221cc0fb83c6b2bf74738bd94e127bc8",
+    "bytes": 23536
+  },
+  {
+    "file": "yahoo/2026-12-02/MAS.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "ef82a118ac9c4303e5cc3058f11ec29e1aa7a552da056cc7808f81e29f2ba19d",
+    "bytes": 22778
+  },
+  {
+    "file": "yahoo/2026-12-02/MCD.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "43a6e301c9b9aa59f274c780975cde28a79f7c3ec885ac7b05ceedd407dc5df6",
+    "bytes": 23489
+  },
+  {
+    "file": "yahoo/2026-12-02/MCHP.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "e84bc361820c94ce3c79416b9969a506fd024f3250310fa7c45445481f455e84",
+    "bytes": 23670
+  },
+  {
+    "file": "yahoo/2026-12-02/MCK.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "7611b12c19235ff9e8497424b79400e3a94f97745269c07cef4eb138bf7c9e49",
+    "bytes": 23554
+  },
+  {
+    "file": "yahoo/2026-12-02/MCO.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "80f3be7ffbe0714bea4730d183af06fb9cf7c33101aa6beb927e0820a2b31184",
+    "bytes": 23569
+  },
+  {
+    "file": "yahoo/2026-12-02/MDLZ.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "d85a00d4c9b4c633573509af729d222607a2e633befb8085806e6c947b632093",
+    "bytes": 25532
+  },
+  {
+    "file": "yahoo/2026-12-02/MDT.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "6c9f7a4ff0def122f01cc445ac506f7b0064befcfb5e56625e1214a8747c6856",
+    "bytes": 23302
+  },
+  {
+    "file": "yahoo/2026-12-02/MET.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "3ade1f43069c8dfa3774df588df8418caffbb3bb0b2ac911f12fc28ceb3d2f4f",
+    "bytes": 23062
+  },
+  {
+    "file": "yahoo/2026-12-02/META.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "fa808a42b7b3cf190baffca7961ecd352f1959f33ee4c368635c370f8354db79",
+    "bytes": 23946
+  },
+  {
+    "file": "yahoo/2026-12-02/MGM.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "4c44fc9359b47fecda52250cfb008399f35a381595fd2f42f6bb74b812602ad2",
+    "bytes": 23314
+  },
+  {
+    "file": "yahoo/2026-12-02/MHK.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "9630c2997805a84c69e91e964b73fc78954e6c0c2abd2dd4181e9c85d5210c75",
+    "bytes": 26912
+  },
+  {
+    "file": "yahoo/2026-12-02/MKC.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "8e4385796edb301e429f3db7185d4efdca959bfb958f3a41e7921f05d40fa59c",
+    "bytes": 23169
+  },
+  {
+    "file": "yahoo/2026-12-02/MKTX.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "3126cb1e8284cee6918c79cb4d6d3e69ce27b66cc345b17dabea12a67dcf8699",
+    "bytes": 23645
+  },
+  {
+    "file": "yahoo/2026-12-02/MLM.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "5c56ebd6204a88888b224d9ca4cd8629ce08f0d8b90607f3bf2f0b8fa5b617d8",
+    "bytes": 23743
+  },
+  {
+    "file": "yahoo/2026-12-02/MMM.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "a8b15157a74775dfdca8c9ac680039a9b8ee0d7acb40feb7f72e78c6d44868f2",
+    "bytes": 23557
+  },
+  {
+    "file": "yahoo/2026-12-02/MO.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "96838224eb59bfe27de625393dff65a2fe194ad605b962f8a776694ba007ceeb",
+    "bytes": 22725
+  },
+  {
+    "file": "yahoo/2026-12-02/MPC.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "a19edd5af978fac9d902466a4848d3a540f92c91ee62974c709c44e004bb9712",
+    "bytes": 23498
+  },
+  {
+    "file": "yahoo/2026-12-02/NFLX.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "b6da1ef3a1a116386c5b2720b4290379f5628a5fe6e5d627b4c3737b49aebf15",
+    "bytes": 24454
+  },
+  {
+    "file": "yahoo/2026-12-02/NI.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "83bf1385863413e51cc9d2d229a82e46c12ab11cb6e1c1797ae8f8946de4b667",
+    "bytes": 21023
+  },
+  {
+    "file": "yahoo/2026-12-02/NXPI.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "08f4c312a9ee2ec4ae89da83715e3c7a46f48296f3770009ed7c693566ef65c4",
+    "bytes": 24187
+  },
+  {
+    "file": "yahoo/2026-12-02/O.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "9b3976b3cc505cecff658a5e3b0bc6b37c7ee18dd73e3a9d57ded42e917d4285",
+    "bytes": 23084
+  },
+  {
+    "file": "yahoo/2026-12-02/OMC.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "8ba56976aa229d9fc7617bebdc5165f4f84770e948588971154237b2d561cf47",
+    "bytes": 23656
+  },
+  {
+    "file": "yahoo/2026-12-02/PG.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "bb1d3f05dedc9974736ce8d181706ad69714bb8e3288ce30b14efb0bd2c9da95",
+    "bytes": 23361
+  },
+  {
+    "file": "yahoo/2026-12-02/PM.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "a571c2b6d351887693b0f9ab0ec09e6d5c4c4e8d17218a181ce9f81a9a233d77",
+    "bytes": 23337
+  },
+  {
+    "file": "yahoo/2026-12-02/PPG.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "3d7d9d867522035b5d8e17cc71d7743f7dda12df45c3f40af4f805f576dbf8e2",
+    "bytes": 23987
+  },
+  {
+    "file": "yahoo/2026-12-02/PPL.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "c6624bc29bfd9ea2f0bc59e7fa6bc3940f3b24aafd5411594c13cd3394bc4436",
+    "bytes": 20167
+  },
+  {
+    "file": "yahoo/2026-12-02/PTC.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "30d8839e38dd0b1adaeb2007473e016e28c1953983ce1479c48389e9737f2f21",
+    "bytes": 23940
+  },
+  {
+    "file": "yahoo/2026-12-02/RTX.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "457973dd67769fb94b85d0e1690aa5f73234aad5ba4a92f881be245d681e1241",
+    "bytes": 23680
+  },
+  {
+    "file": "yahoo/2026-12-02/SBAC.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "fb6d050db1b4cb280a311a1348a6f02d2751743db5c82c2419cab5e3e2ea89c1",
+    "bytes": 23997
+  },
+  {
+    "file": "yahoo/2026-12-02/SBUX.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "120a9e396110a62652a33bb025a2da8ea41772b6a0ff4d7e5aae629ca7e587d2",
+    "bytes": 23417
+  },
+  {
+    "file": "yahoo/2026-12-02/SCHW.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "c18c6654f3c585e759f118e6087fa6542baf4a61345b0812d83608888f917751",
+    "bytes": 23536
+  },
+  {
+    "file": "yahoo/2026-12-02/SHW.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "828ab858c21e75567555a651477dfc0e90060dc46546f14080bc507eeaf5e6d4",
+    "bytes": 23746
+  },
+  {
+    "file": "yahoo/2026-12-02/SJM.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "93146cb1284191e12ff7539b2d75e9c6fb12af9c81f85a9940220c210b575ffe",
+    "bytes": 23181
+  },
+  {
+    "file": "yahoo/2026-12-02/SLB.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "96f29821636657022e5ecbfeb842e46ae3da70834d30c0992cd8d622a72ab4d6",
+    "bytes": 23378
+  },
+  {
+    "file": "yahoo/2026-12-02/SNA.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "5692c4bd5fc006e281a8ba4afeb53a59c94b72ddfc82d9b74825387edf5df06a",
+    "bytes": 23619
+  },
+  {
+    "file": "yahoo/2026-12-02/SNPS.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "4a67e20b852998219955e10d989f3dd7cb7e87545020e6ca4d45b6c8b5a1f0fa",
+    "bytes": 23782
+  },
+  {
+    "file": "yahoo/2026-12-02/SO.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "9ef5933024144f4f7732e794f8713a00f52a0ba114c8d9fb21e44313782c1c3c",
+    "bytes": 22459
+  },
+  {
+    "file": "yahoo/2026-12-02/SPGI.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "ddf4f93bbf63cd4d582da04474d4876cfc1945514c288a8ed949e0ea6c79530f",
+    "bytes": 23726
+  },
+  {
+    "file": "yahoo/2026-12-02/SRE.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "d7566d58a3b366e09ca4efbc984732904c4cbd16faf55166c4a6c5a6b7e868d1",
+    "bytes": 23010
+  },
+  {
+    "file": "yahoo/2026-12-02/STE.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "b9005ba380ee0eda2910c34285f5295003a75f058c17991190bf44079fc96859",
+    "bytes": 23471
+  },
+  {
+    "file": "yahoo/2026-12-02/STT.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "9a7cfcb2aec37e45183d09788482cf139ca2f15f77a315dd8a9b04d93b5d4f15",
+    "bytes": 23472
+  },
+  {
+    "file": "yahoo/2026-12-02/STZ.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "986ac0c4c9b0224b779eb042ef9497f1beb26b93470dbb71da1fbd37c43404a9",
+    "bytes": 23457
+  },
+  {
+    "file": "yahoo/2026-12-02/TEL.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "f4290e25ca9b040a012c547a3d478f34369398f9edd07e8d67d4b036c088148a",
+    "bytes": 23565
+  },
+  {
+    "file": "yahoo/2026-12-02/UA.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "6b48bf42941c26287ebcc855ff663ecb50dbf0ffabf514aa51d16ab28a1af450",
+    "bytes": 22544
+  },
+  {
+    "file": "yahoo/2026-12-02/UAA.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "8da0cc98ca9b624197230c3985b7125dabd60f94d7ef397eb1124e2f1cfc2640",
+    "bytes": 22478
+  },
+  {
+    "file": "yahoo/2026-12-02/UAL.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "3c9b09122c07890f2f86a0e458204cf1f8d8d55ec5034389708729e5035a06f6",
+    "bytes": 23464
+  },
+  {
+    "file": "yahoo/2026-12-02/YUM.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "db753c50bce107316536cb1fc87c5ca01b9fad77204d7ce20170d83e119d0118",
+    "bytes": 23419
   }
 ]
