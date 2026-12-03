@@ -58,7 +58,6 @@ NBL,NBL,no_yahoo_data,empty: possibly delisted; no timezone found
 ODP,ODP,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
 PBCT,PBCT,no_yahoo_data,empty: possibly delisted; no timezone found
 PDCO,PDCO,no_yahoo_data,empty: possibly delisted; no timezone found
-PEAK,PEAK,no_yahoo_data,empty: possibly delisted; no timezone found
 PLL,PLL,no_yahoo_data,empty: possibly delisted; no timezone found
 PXD,PXD,no_yahoo_data,empty: possibly delisted; no timezone found
 QEP,QEP,no_yahoo_data,empty: possibly delisted; no timezone found
