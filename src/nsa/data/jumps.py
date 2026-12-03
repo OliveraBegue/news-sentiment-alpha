@@ -252,6 +252,7 @@ ALIAS_CANDIDATES: dict[str, list[str]] = {
     "ABC": ["COR"],
     "ADS": ["BFH"],
     "ANTM": ["ELV"],
+    "BK": ["BNY"],
     "BLL": ["BALL"],
     "CDAY": ["DAY"],
     "COG": ["CTRA"],

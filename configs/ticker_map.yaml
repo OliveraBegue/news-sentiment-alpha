@@ -118,6 +118,8 @@ yahoo_aliases:
   ADS: BFH
   # corr 1.0000 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
   ANTM: ELV
+  # corr 1.0000 on 3270 days 2009-01-05..2021-12-31 (nsa data yahoo-aliases --propose, 2026-12-03)
+  BK: BNY
   # corr 0.9997 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
   BLL: BALL
   # corr 0.9997 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
