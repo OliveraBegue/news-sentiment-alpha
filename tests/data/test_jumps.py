@@ -421,8 +421,10 @@ def test_alias_accepted_only_with_high_correlation_and_enough_days():
     reused = _walk("ANTM", rng.normal(0, 0.015, len(dates)), dates)  # another company
     ok = alias_evidence(fnspid, same)
     assert ok["accepted"] and ok["corr"] > 0.99 and ok["n_overlap"] >= 60
+    assert ok["share_within_1pct"] == 1.0 and ok["n_outliers"] == 0 and ok["corr_robust"] > 0.99
     bad = alias_evidence(fnspid, reused)
     assert not bad["accepted"] and bad["corr"] < 0.5
+    assert bad["share_within_1pct"] < 0.95 and bad["corr_robust"] < 0.5
     short = alias_evidence(fnspid.iloc[:40], same.iloc[:40])  # too few common days
     assert short["corr"] > 0.99 and not short["accepted"]
     none = alias_evidence(fnspid, same.iloc[0:0])
@@ -431,15 +433,44 @@ def test_alias_accepted_only_with_high_correlation_and_enough_days():
     spliced = fnspid.copy()
     spliced.loc[60:, ["close", "adj_close"]] *= 0.25
     day = spliced["date"].iloc[60].date()
-    assert not alias_evidence(spliced, same)["accepted"]
-    assert alias_evidence(spliced, same, exclude_dates=[day])["accepted"]
+    one_outlier = alias_evidence(spliced, same)
+    assert one_outlier["n_outliers"] == 1 and one_outlier["corr"] < 0.9
+    excluded = alias_evidence(spliced, same, exclude_dates=[day])
+    assert excluded["accepted"] and excluded["n_outliers"] == 0
+    assert excluded["n_overlap"] == ok["n_overlap"] - 1
     rows = pd.DataFrame([{**ok, "ticker": "ANTM", "yahoo_symbol": "ELV"}])
     rows = pd.concat(
         [rows, pd.DataFrame([{**bad, "ticker": "TT", "yahoo_symbol": "TT"}])], ignore_index=True
     )
     text = alias_yaml(rows, date(2026, 12, 2))
     assert text.splitlines()[1] == "  ANTM: ELV" and "TT" not in text
-    assert text.startswith(f"  # corr {ok['corr']:.4f} on {ok['n_overlap']} days ")
+    assert text.startswith(
+        f"  # corr {ok['corr']:.4f} (robust {ok['corr_robust']:.4f}, 0 outliers)"
+    )
+    assert f"100.0% within 1% on {ok['n_overlap']} days " in text
+
+
+def test_alias_with_two_vendor_outlier_days_is_accepted():
+    """PEAK -> DOC: the same company, but two FNSPID bad prints (2019-11-05/06) push the plain
+    Pearson correlation below 0.99. The robust rule still accepts it."""
+    from nsa.data.jumps import alias_evidence
+
+    dates = list(pd.bdate_range("2019-06-03", periods=250).strftime("%Y-%m-%d"))
+    rng = np.random.default_rng(7)
+    r = rng.normal(0, 0.012, len(dates))
+    same = _walk("PEAK", r, dates)
+    bad_print = r.copy()
+    bad_print[100] += 0.35  # one-day bad print that reverts the next day
+    bad_print[101] -= 0.35
+    fnspid = _walk("PEAK", bad_print, dates)
+    ev = alias_evidence(fnspid, same)
+    assert ev["corr"] < 0.99  # the plain rule would reject it
+    assert ev["n_outliers"] == 2 and ev["corr_robust"] > 0.99
+    assert ev["share_within_1pct"] >= 0.95 and ev["accepted"]
+    # a reused symbol stays rejected even when its outliers are dropped
+    other = _walk("PEAK", r * 0.5 + rng.normal(0, 0.01, len(dates)), dates)
+    ev_other = alias_evidence(fnspid, other)
+    assert not ev_other["accepted"] and ev_other["share_within_1pct"] < 0.95
 
 
 def test_ticker_map_reads_yahoo_aliases(tmp_path):

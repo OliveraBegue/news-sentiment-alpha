@@ -580,11 +580,13 @@ def data_yahoo_aliases(
     """Without --propose, list the accepted `yahoo_aliases` of configs/ticker_map.yaml.
 
     With --propose, measure each candidate alias (built-in list for renamed companies, old
-    symbols from the ticker-map renames of tickers missing on Yahoo, and --candidate): the
-    correlation of FNSPID and Yahoo close-to-close returns on common valid pre-holdout days
-    (vendor splice dates excluded). Accepted only with >= 60 days and corr > 0.99. Writes
-    results/yahoo_alias_candidates.csv and prints YAML entries (with the evidence as a comment)
-    for the accepted ones; copying them into ticker_map.yaml is a manual, reviewed step."""
+    symbols from the ticker-map renames of tickers missing on Yahoo, and --candidate) on the
+    FNSPID and Yahoo close-to-close returns of common valid pre-holdout days (vendor splice
+    dates excluded). Accepted only with >= 60 days, >= 95% of them with |FNSPID - Yahoo| <= 1%,
+    and corr > 0.99 on the days with |diff| <= 10% (a few vendor bad prints do not reject a
+    true alias; the plain corr is reported too). Writes results/yahoo_alias_candidates.csv and
+    prints YAML entries (with the evidence as a comment) for the accepted ones; copying them
+    into ticker_map.yaml is a manual, reviewed step."""
     from datetime import date, timedelta
 
     import pandas as pd

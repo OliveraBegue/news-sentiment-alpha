@@ -169,11 +169,17 @@ crosscheck-members matches price files by canonical id (the `FB` file serves MET
   up through `yahoo_aliases:` in `configs/ticker_map.yaml` (canonical id -> Yahoo symbol; part
   of the config hash). `nsa data yahoo-aliases --propose` measures each candidate (a built-in
   list of renames, old symbols of ticker-map renames of tickers missing on Yahoo, and
-  `--candidate T=SYM`): the Pearson correlation of FNSPID and Yahoo close-to-close returns on
-  common valid pre-holdout days, vendor splice dates excluded
-  (`results/yahoo_alias_candidates.csv`). An alias is accepted only with at least 60 such days
-  and a correlation above 0.99, and is copied into the map by hand with that evidence as a YAML
-  comment. A reused symbol (another company) fails the test by construction.
+  `--candidate T=SYM`) on the FNSPID and Yahoo close-to-close returns of common valid
+  pre-holdout days, vendor splice dates excluded (`results/yahoo_alias_candidates.csv`). An
+  alias is accepted only when all three hold: at least 60 such days (`n_overlap`); at least 95%
+  of them with |FNSPID - Yahoo| <= 1% (`share_within_1pct`); and a Pearson correlation above
+  0.99 on the days with |diff| <= 10% (`corr_robust`; `n_outliers` counts the days left out).
+  The plain correlation on all days (`corr`) is kept for transparency. The robust form matters
+  for PEAK -> DOC (the same company): two FNSPID bad prints on 2019-11-05/06 pull the plain
+  correlation below 0.99 although the fit without them is 0.99998. Those two days stay
+  invalid in the returns through the jump check. An accepted alias is copied into the map by
+  hand with its evidence as a YAML comment. A reused symbol (another company) fails the share
+  test: unrelated returns rarely agree within 1%.
 - **One validity rule.** Returns used as data come from `load_returns`, or from `daily_returns`
   output passed through `loaders.apply_return_validity` (source joins, jump flags, vendor
   splice dates). The tz-audit reaction test uses `load_returns`, so an invalid return counts as

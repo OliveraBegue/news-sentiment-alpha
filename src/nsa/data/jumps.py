@@ -238,6 +238,9 @@ ALIAS_COLUMNS = [
     "yahoo_symbol",
     "n_overlap",
     "corr",
+    "share_within_1pct",
+    "n_outliers",
+    "corr_robust",
     "first",
     "last",
     "accepted",
@@ -245,6 +248,9 @@ ALIAS_COLUMNS = [
 ]
 ALIAS_MIN_DAYS = 60
 ALIAS_MIN_CORR = 0.99
+ALIAS_CLOSE_DIFF = 0.01  # |FNSPID ret - Yahoo ret| counted as "the same return"
+ALIAS_MIN_CLOSE_SHARE = 0.95  # share of common days that must be that close
+ALIAS_OUTLIER_DIFF = 0.10  # days beyond this are vendor bad prints, left out of corr_robust
 # Candidate later symbols for companies Yahoo no longer serves under the FNSPID symbol (renames
 # seen in the Task 5b run). Candidates only: an alias is accepted solely on return evidence
 # (:func:`alias_evidence`), never from this list.
@@ -280,27 +286,48 @@ def alias_evidence(
     exclude_dates: list[date] | None = None,
     min_days: int = ALIAS_MIN_DAYS,
     min_corr: float = ALIAS_MIN_CORR,
+    close_diff: float = ALIAS_CLOSE_DIFF,
+    min_close_share: float = ALIAS_MIN_CLOSE_SHARE,
+    outlier_diff: float = ALIAS_OUTLIER_DIFF,
 ) -> dict:
-    """Return-correlation evidence that ``reference`` (Yahoo bars of a candidate symbol) is the
-    same security as ``local`` (FNSPID prices of one ticker); both frames carry the same
+    """Return evidence that ``reference`` (Yahoo bars of a candidate symbol) is the same
+    security as ``local`` (FNSPID prices of one ticker); both frames carry the same
     ``ticker_raw`` label.
 
     Close-to-close returns valid in both sources are compared, minus ``exclude_dates`` (vendor
-    splices). ``accepted`` is True only with at least ``min_days`` such days and a Pearson
-    correlation above ``min_corr``: a reused symbol (another company) fails. Returns a dict
+    splices). The rule is robust to a few vendor bad prints (PEAK -> DOC: two FNSPID outlier
+    days pull the plain correlation under 0.99 although the fit is 0.99998 without them).
+    ``accepted`` is True only when all three hold:
+
+    - at least ``min_days`` common days (``n_overlap``);
+    - a share of at least ``min_close_share`` of them with ``|diff| <= close_diff``
+      (``share_within_1pct``);
+    - a Pearson correlation above ``min_corr`` on the days with ``|diff| <= outlier_diff``
+      (``corr_robust``; ``n_outliers`` counts the days left out).
+
+    A reused symbol (another company) fails the share test: unrelated returns rarely agree
+    within 1%. The plain ``corr`` on all common days is kept for transparency. Returns a dict
     with :data:`ALIAS_COLUMNS` keys except ``ticker``/``yahoo_symbol``/``note``.
     """
     m = _compared(local, reference) if len(reference) else pd.DataFrame(columns=["date"])
     if exclude_dates:
         m = m[~m["date"].isin(pd.DatetimeIndex([pd.Timestamp(d) for d in exclude_dates]))]
     n = len(m)
-    corr = float(m["local_ret"].corr(m["ref_ret"])) if n > 1 else float("nan")
+    nan = float("nan")
+    corr = float(m["local_ret"].corr(m["ref_ret"])) if n > 1 else nan
+    abs_diff = m["diff"].abs() if n else pd.Series(dtype="float64")
+    share = float((abs_diff <= close_diff).mean()) if n else nan
+    kept = m[abs_diff <= outlier_diff] if n else m
+    corr_robust = float(kept["local_ret"].corr(kept["ref_ret"])) if len(kept) > 1 else nan
     return {
         "n_overlap": n,
         "corr": corr,
+        "share_within_1pct": share,
+        "n_outliers": int(n - len(kept)),
+        "corr_robust": corr_robust,
         "first": m["date"].min().date().isoformat() if n else None,
         "last": m["date"].max().date().isoformat() if n else None,
-        "accepted": bool(n >= min_days and corr > min_corr),
+        "accepted": bool(n >= min_days and share >= min_close_share and corr_robust > min_corr),
     }
 
 
@@ -310,7 +337,8 @@ def alias_yaml(rows: pd.DataFrame, run_date: date) -> str:
     lines = []
     for r in rows[rows["accepted"]].itertuples(index=False):
         lines.append(
-            f"  # corr {r.corr:.4f} on {r.n_overlap} days {r.first}..{r.last} "
+            f"  # corr {r.corr:.4f} (robust {r.corr_robust:.4f}, {r.n_outliers} outliers), "
+            f"{r.share_within_1pct:.1%} within 1% on {r.n_overlap} days {r.first}..{r.last} "
             f"(nsa data yahoo-aliases --propose, {run_date.isoformat()})"
         )
         lines.append(f"  {r.ticker}: {r.yahoo_symbol}")
