@@ -213,3 +213,27 @@ def test_write_public_manifest_keeps_reproducibility_fields(tmp_path):
     assert set(entry) == {"file", "source", "revision", "sha256", "bytes"}
     assert entry["file"] == "sp500/x.csv" and entry["bytes"] == 2
     assert entry["sha256"] == hashlib.sha256(b"a\n").hexdigest()
+
+
+def test_sp500_names_pinned_per_commit(tmp_path, monkeypatch):
+    urls: list[str] = []
+
+    def fake_get(url, **kwargs):
+        urls.append(url)
+        assert "nsa-research" in kwargs["headers"]["User-Agent"]
+        return _Resp(b"Symbol,Name,Sector\nAAPL,Apple Inc.,IT\n")
+
+    monkeypatch.setattr(dl.requests, "get", fake_get)
+    paths = dl.download_sp500_names(tmp_path, ["c1", "c2"])
+    assert [p.relative_to(tmp_path).as_posix() for p in paths] == [
+        "sp500_names/constituents_c1.csv",
+        "sp500_names/constituents_c2.csv",
+    ]
+    assert urls == [
+        "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/c1/data/constituents.csv",
+        "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/c2/data/constituents.csv",
+    ]
+    manifest = json.loads((tmp_path / "MANIFEST.json").read_text(encoding="utf-8"))
+    assert [e["revision"] for e in manifest] == ["c1", "c2"]
+    dl.download_sp500_names(tmp_path, ["c1", "c2"])  # pinned and current: no new request
+    assert len(urls) == 2

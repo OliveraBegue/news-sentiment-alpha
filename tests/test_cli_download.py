@@ -17,7 +17,9 @@ def calls(monkeypatch):
     log: list[tuple] = []
     settings = SimpleNamespace(
         paths=SimpleNamespace(raw=RAW),
-        sources=SimpleNamespace(fnspid_revision="REV123", sp500_commit="COMMIT456"),
+        sources=SimpleNamespace(
+            fnspid_revision="REV123", sp500_commit="COMMIT456", sp500_names_commits=["N1"]
+        ),
     )
     monkeypatch.setattr("nsa.config.load_settings", lambda: settings)
 
@@ -35,7 +37,13 @@ def calls(monkeypatch):
 
     monkeypatch.setattr(dl, "download_fnspid", fnspid)
     monkeypatch.setattr(dl, "download_sp500", sp500)
+
+    def names(raw, commits):
+        log.append(("sp500_names", raw, list(commits)))
+        return [raw / f"names_{c}.csv" for c in commits]
+
     monkeypatch.setattr(dl, "download_ff", ff)
+    monkeypatch.setattr(dl, "download_sp500_names", names)
     monkeypatch.setattr(
         dl, "manifest_entry", lambda raw, p: {"file": p.name, "bytes": 1, "sha256": "ab" * 32}
     )
@@ -73,6 +81,11 @@ def test_only_sp500_and_ff(calls):
 
 def test_no_flag_downloads_everything(calls):
     _run()
-    assert [c[0] for c in calls] == ["fnspid", "fnspid", "sp500", "ff"]
+    assert [c[0] for c in calls] == ["fnspid", "fnspid", "sp500", "ff", "sp500_names"]
     fnspid_files = [f for c in calls if c[0] == "fnspid" for f in c[3]]
     assert sorted(fnspid_files) == sorted(dl.FNSPID_FILES)
+
+
+def test_only_sp500_names(calls):
+    _run("--only", "sp500-names")
+    assert calls == [("sp500_names", RAW, ["N1"])]

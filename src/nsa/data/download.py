@@ -27,6 +27,12 @@ SP500_URL = (
     "https://raw.githubusercontent.com/fja05680/sp500/{commit}/"
     "S%26P%20500%20Historical%20Components%20%26%20Changes%20(Updated).csv"
 )
+# Company names (ticker -> name) for the repeated-headline rescue (Task 7). Current S&P 500
+# constituents CSV of the public datasets/s-and-p-500-companies repo, pinned at several commits
+# (config ``sources.sp500_names_commits``) so that past members keep a name.
+SP500_NAMES_REPO = "datasets/s-and-p-500-companies"
+SP500_NAMES_URL = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/{commit}/data/constituents.csv"
+SP500_NAMES_DIR = "sp500_names"
 FF_BASE_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/"
 FF_FILES = ["F-F_Research_Data_Factors_daily_CSV.zip", "F-F_Momentum_Factor_daily_CSV.zip"]
 FF_REVISION = "unpinned"
@@ -154,6 +160,23 @@ def download_sp500(raw_dir: Path, commit: str) -> Path:
         _http_download(url, path)
         _record(raw_dir, path, url, commit)
     return path
+
+
+def sp500_names_path(raw_dir: Path, commit: str) -> Path:
+    return raw_dir / SP500_NAMES_DIR / f"constituents_{commit}.csv"
+
+
+def download_sp500_names(raw_dir: Path, commits: list[str]) -> list[Path]:
+    """Download the S&P 500 company-name CSV at each pinned commit (one file per commit)."""
+    paths = []
+    for commit in commits:
+        url = SP500_NAMES_URL.format(commit=commit)
+        path = sp500_names_path(raw_dir, commit)
+        if not _is_current(raw_dir, path, url, commit):
+            _http_download(url, path)
+            _record(raw_dir, path, url, commit)
+        paths.append(path)
+    return paths
 
 
 def download_ff(raw_dir: Path) -> list[Path]:

@@ -65,6 +65,8 @@ class Sources(_StrictModel):
     fnspid_revision: str
     sp500_repo: str
     sp500_commit: str
+    sp500_names_repo: str
+    sp500_names_commits: list[str]
 
 
 class GateCfg(_StrictModel):
@@ -79,7 +81,9 @@ class TextCfg(_StrictModel):
     max_length: int = 64
     batch_size: int = 64
     lm_dictionary_sha256: str | None = None
-    repeated_headline_max_tickers: int = 3
+    repeated_headline_max_tickers: int = 1
+    repeated_headline_rescue_max: int = 3
+    repeated_headline_rescue: bool = True
 
 
 class PricesCfg(_StrictModel):

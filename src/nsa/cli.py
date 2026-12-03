@@ -104,6 +104,7 @@ class Source(StrEnum):
     fnspid_prices = "fnspid-prices"
     sp500 = "sp500"
     ff = "ff"
+    sp500_names = "sp500-names"
 
 
 @data_app.command("download")
@@ -131,6 +132,8 @@ def data_download(
         paths.append(dl.download_sp500(raw, settings.sources.sp500_commit))
     if Source.ff in chosen:
         paths += dl.download_ff(raw)
+    if Source.sp500_names in chosen:
+        paths += dl.download_sp500_names(raw, settings.sources.sp500_names_commits)
     for path in paths:
         entry = dl.manifest_entry(raw, path)
         typer.echo(f"{entry['file']}  {entry['bytes']} bytes  sha256={entry['sha256'][:12]}")
@@ -950,42 +953,63 @@ def report_data_audit(
 def text_repeated_headlines(
     max_tickers: Annotated[
         int | None,
-        typer.Option(help="Threshold to report (default: text.repeated_headline_max_tickers)."),
+        typer.Option(
+            help="Keep headlines on <= N tickers (default: text.repeated_headline_max_tickers)."
+        ),
     ] = None,
+    rescue_max: Annotated[
+        int | None,
+        typer.Option(
+            help="Also keep rows on <= N tickers whose title names the company "
+            "(default: text.repeated_headline_rescue_max when text.repeated_headline_rescue)."
+        ),
+    ] = None,
+    no_rescue: Annotated[bool, typer.Option("--no-rescue", help="Disable the rescue.")] = False,
+    no_filter: Annotated[
+        bool, typer.Option("--no-filter", help="Variant without any filter (reference).")
+    ] = False,
 ) -> None:
-    """Measure headlines repeated across tickers; write results/repeated_headlines.csv.
+    """Measure headlines repeated across tickers; write results/repeated_headlines*.csv.
 
-    Reads headlines only (no prices or returns). The n_tickers distribution covers development
-    sessions only; removals are reported for every source and session year.
+    Reads headlines only (no prices or returns). The configured rule writes
+    repeated_headlines.csv; any other rule (robustness variants) writes a suffixed file such as
+    repeated_headlines_max3.csv or repeated_headlines_nofilter.csv, never the canonical one.
     """
-    import pandas as pd
-
     from nsa.artifacts import write_artifact
     from nsa.config import load_settings
-    from nsa.text.repeats import distribution_table, filter_repeated, load_keyed_news
+    from nsa.text import repeats
 
     settings = load_settings()
-    threshold = max_tickers or settings.text.repeated_headline_max_tickers
-    keyed = load_keyed_news(settings)
-    dist = distribution_table(keyed, until=settings.dates.holdout_start)
-    _, report = filter_repeated(keyed, threshold)
-    removed = pd.DataFrame(report["by_source_year"])
-    table = pd.concat(
-        [
-            dist.assign(section="dev_distribution"),
-            removed.assign(section="removed", max_tickers=threshold),
-        ],
-        ignore_index=True,
+    cfg = settings.text
+    if max_tickers is not None and max_tickers < 1:
+        raise typer.BadParameter(f"--max-tickers must be >= 1, got {max_tickers}")
+    if no_filter:
+        if max_tickers is not None or rescue_max is not None or no_rescue:
+            raise typer.BadParameter("--no-filter takes no other rule option")
+        threshold, rescue = None, None
+    else:
+        threshold = cfg.repeated_headline_max_tickers if max_tickers is None else max_tickers
+        if no_rescue:
+            if rescue_max is not None:
+                raise typer.BadParameter("--no-rescue and --rescue-max are exclusive")
+            rescue = None
+        elif rescue_max is not None:
+            rescue = rescue_max
+        else:
+            rescue = cfg.repeated_headline_rescue_max if cfg.repeated_headline_rescue else None
+        if rescue is not None and rescue <= threshold:
+            raise typer.BadParameter(
+                f"rescue max {rescue} must exceed max tickers {threshold} (add --no-rescue?)"
+            )
+    default_rescue = cfg.repeated_headline_rescue_max if cfg.repeated_headline_rescue else None
+    name = repeats.artifact_name(
+        max_tickers=threshold,
+        rescue_max=rescue,
+        default=(cfg.repeated_headline_max_tickers, default_rescue),
     )
-    first = ["section", "source_file", "bucket", "year", "max_tickers"]
-    table = table[first + [c for c in table.columns if c not in first]]
-    ints = ["year", "max_tickers", "rows", "headlines", "rows_in", "rows_removed"]
-    table[ints] = table[ints].astype("Int64")  # blanks, not floats, in the long table
-    out = write_artifact(table, settings.paths.results / "repeated_headlines.csv", settings)
-    with pd.option_context("display.width", 200, "display.max_columns", 20):
-        typer.echo(dist.to_string(index=False))
-        typer.echo(removed.to_string(index=False))
-    typer.echo(
-        f"max_tickers={threshold} rows_in={report['rows_in']} "
-        f"rows_removed={report['rows_removed']} wrote {out}"
+    table, summary = repeats.run_repeated_headlines(
+        settings, max_tickers=threshold, rescue_max=rescue
     )
+    out = write_artifact(table, settings.paths.results / name, settings)
+    typer.echo(json.dumps(summary, indent=2, default=str))
+    typer.echo(f"wrote {out}")

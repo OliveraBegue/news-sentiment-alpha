@@ -31,6 +31,17 @@ sources:
   fnspid_revision: bf9189c41527198897d1af3e17b1a0095279fc45
   sp500_repo: fja05680/sp500
   sp500_commit: a2430f2af0c79ddf0748e91de11bdeb1616ab5a7
+  # Ticker -> company name for the repeated-headline rescue (Task 7): data/constituents.csv of
+  # this public repo at six commits (late 2012, 2016, 2018, 2020, 2022 and 2026-11), so past
+  # members keep a name. sha256 of each file in data/raw/MANIFEST.json; see docs/data_notes.md.
+  sp500_names_repo: datasets/s-and-p-500-companies
+  sp500_names_commits:
+    - f8d9c4a08f40d4bba54a4dbe25a29503e231aef2
+    - 27bf0673d183f39fde0bfc83d55bd1f18ca25321
+    - 5dfdfbc3b9f52802f89e72da6e050b5cafdec4a6
+    - aacdeb1d38dfc572aeadfc1a15980edadfe6a4df
+    - 2f8dc5efbfae2019b098e82a27451f56bc235846
+    - 05c998c3e714b8dc9b621239bbdef92bccefc376
 
 gate:
   min_names: 100
@@ -44,10 +55,15 @@ text:
   max_length: 64
   batch_size: 64
   lm_dictionary_sha256: null
-  # Rows whose headline sits on more than this many canonical tickers in one session are
-  # dropped (Task 7, chosen from the development n_tickers distribution only; see
-  # docs/data_notes.md and results/repeated_headlines.csv).
-  repeated_headline_max_tickers: 3
+  # Repeated-headline rule (Task 7; decision by Victor on 2026-12-03 from hand-sampled
+  # development precision per n_tickers bucket, see docs/data_notes.md "Repeated headlines"):
+  # keep a row if its headline sits on <= max_tickers canonical tickers in the session, or, when
+  # rescue is on, on <= rescue_max tickers and the title names the attached company (symbol or
+  # company name). Variants (n<=3 without rescue, no filter) are CLI options of
+  # `nsa text repeated-headlines` and write suffixed artifacts.
+  repeated_headline_max_tickers: 1
+  repeated_headline_rescue_max: 3
+  repeated_headline_rescue: true
 
 prices:
   # FNSPID splices two downloads on these dates (adjustment bases differ on either side; see

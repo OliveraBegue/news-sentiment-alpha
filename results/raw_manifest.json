@@ -42,6 +42,48 @@
     "bytes": 5530907
   },
   {
+    "file": "sp500_names/constituents_05c998c3e714b8dc9b621239bbdef92bccefc376.csv",
+    "source": "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/05c998c3e714b8dc9b621239bbdef92bccefc376/data/constituents.csv",
+    "revision": "05c998c3e714b8dc9b621239bbdef92bccefc376",
+    "sha256": "5307d7ebfe868913b59c53463993b4ce4544a9bd031cf9d4fe4f093d743c4995",
+    "bytes": 53594
+  },
+  {
+    "file": "sp500_names/constituents_27bf0673d183f39fde0bfc83d55bd1f18ca25321.csv",
+    "source": "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/27bf0673d183f39fde0bfc83d55bd1f18ca25321/data/constituents.csv",
+    "revision": "27bf0673d183f39fde0bfc83d55bd1f18ca25321",
+    "sha256": "3bd357b893dd1024e8914c45d59b60c5aee86d50323a1a0680c341dcfef01110",
+    "bytes": 18491
+  },
+  {
+    "file": "sp500_names/constituents_2f8dc5efbfae2019b098e82a27451f56bc235846.csv",
+    "source": "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/2f8dc5efbfae2019b098e82a27451f56bc235846/data/constituents.csv",
+    "revision": "2f8dc5efbfae2019b098e82a27451f56bc235846",
+    "sha256": "deeca477070fa5b1b83414a55c80d06991535cfd2b5f9304936da924b11c8332",
+    "bytes": 17133
+  },
+  {
+    "file": "sp500_names/constituents_5dfdfbc3b9f52802f89e72da6e050b5cafdec4a6.csv",
+    "source": "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/5dfdfbc3b9f52802f89e72da6e050b5cafdec4a6/data/constituents.csv",
+    "revision": "5dfdfbc3b9f52802f89e72da6e050b5cafdec4a6",
+    "sha256": "188659fc8b5d8bed325ee906dab17e53df357789707baa97e89f612172f2269d",
+    "bytes": 18656
+  },
+  {
+    "file": "sp500_names/constituents_aacdeb1d38dfc572aeadfc1a15980edadfe6a4df.csv",
+    "source": "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/aacdeb1d38dfc572aeadfc1a15980edadfe6a4df/data/constituents.csv",
+    "revision": "aacdeb1d38dfc572aeadfc1a15980edadfe6a4df",
+    "sha256": "c5e3c62c6bb6dcad62d8b2292e40aa025f21656b3acc888f1788afb19259b377",
+    "bytes": 18590
+  },
+  {
+    "file": "sp500_names/constituents_f8d9c4a08f40d4bba54a4dbe25a29503e231aef2.csv",
+    "source": "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/f8d9c4a08f40d4bba54a4dbe25a29503e231aef2/data/constituents.csv",
+    "revision": "f8d9c4a08f40d4bba54a4dbe25a29503e231aef2",
+    "sha256": "0c9727c2abad50ebf494e3cd94ca3dcb451bed60e6e9173312007e6499ea8563",
+    "bytes": 18305
+  },
+  {
     "file": "yahoo/2026-12-02/AMCR.parquet",
     "source": "yahoo",
     "revision": "2026-12-02",

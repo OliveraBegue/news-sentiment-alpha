@@ -34,6 +34,12 @@ def test_defaults_match_spec():
     assert s.sources.fnspid_revision == "bf9189c41527198897d1af3e17b1a0095279fc45"
     assert s.sources.sp500_repo == "fja05680/sp500"
     assert s.sources.sp500_commit == "a2430f2af0c79ddf0748e91de11bdeb1616ab5a7"
+    assert s.sources.sp500_names_repo == "datasets/s-and-p-500-companies"
+    assert len(s.sources.sp500_names_commits) == 6
+    assert all(len(c) == 40 for c in s.sources.sp500_names_commits)
+    assert s.text.repeated_headline_max_tickers == 1
+    assert s.text.repeated_headline_rescue_max == 3
+    assert s.text.repeated_headline_rescue is True
 
 
 def test_paths_resolve_against_repo_root():
@@ -130,7 +136,7 @@ def test_gate_defaults():
     assert s.text.batch_size == 64
     assert s.text.finbert_revision is None
     assert s.text.lm_dictionary_sha256 is None
-    assert s.text.repeated_headline_max_tickers == 3
+    assert s.text.repeated_headline_max_tickers == 1
 
 
 def test_config_hash_changes_with_ticker_map(tmp_path):
