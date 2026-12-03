@@ -42,19 +42,20 @@ COMMON_WORD_SYMBOLS: frozenset[str] = frozenset(
     ADS AES AIR ALL AMP ARE BALL BEN BIG BIO CAR CAT COST DISH DOC DOW EVER FANG FAST FOX GAP
     GAS GIS GPS HAS HOG HOT ICE IEX INFO JAVA JOY KEY KEYS KIM LEG LIFE LOW LUV MAC MAN MAR MAS
     MAT MET MIL MON NEWS NOV NOW ONE PEAK PEG PEP POOL REG RIG SEE SIG SUN TAP TECH TEL TIE TRIP
-    USB WAT WELL WIN YUM
+    USB WAT WELL WIN YUM CMS PSA COO
     """.split()
 )
 
-# One-word core names allowed to match on their own. Built from every one-word core name in the
-# pinned name table (367 words), minus ordinary English words, places or surnames that often
-# mean something else in a financial headline: ace apa apache apollo ball beam block booking ca
-# carnival coach coherent cooper discovery dow dover everest flex fossil fox gap harris hartford
-# match mosaic nasdaq news noble pall patterson pool progressive rowan southern staples tapestry
-# target tko travelers visa waters williams. Those companies match by symbol only.
+# One-word core names allowed to match on their own (324). Built from every one-word core name
+# in the pinned name table (367 words), minus 43 that often mean something else in a financial
+# headline: aes (encryption standard) and the ordinary English words, places or surnames ace
+# apa apache apollo ball beam block booking ca carnival coach coherent cooper discovery dow
+# dover everest flex fossil fox gap harris hartford match mosaic nasdaq news noble pall
+# patterson pool progressive rowan southern staples tapestry target tko travelers visa waters
+# williams. Those companies match by symbol only.
 SINGLE_WORD_NAMES: frozenset[str] = frozenset(
     """
-    3m abbott abbvie abiomed accenture adm adobe adp aes aetna aflac airbnb airgas akamai
+    3m abbott abbvie abiomed accenture adm adobe adp aetna aflac airbnb airgas akamai
     albemarle alcoa allegion allergan allstate alphabet altera altria amazon amcor amd
     ameren amerisourcebergen ametek amgen amphenol andeavor ansys anthem aon apple
     applovin aptiv arconic assurant autodesk autonation autozone bemis berkley biogen
@@ -151,16 +152,58 @@ def core_name(name: str) -> tuple[str, ...]:
     return tuple(tokens)
 
 
-def name_in_title(title: str, cores: Iterable[tuple[str, ...]]) -> bool:
+def _contains(longer: tuple[str, ...], shorter: tuple[str, ...]) -> bool:
+    n = len(shorter)
+    return len(longer) > n and any(longer[i : i + n] == shorter for i in range(len(longer) - n + 1))
+
+
+def shadowing_cores(
+    table: dict[str, set[tuple[str, ...]]],
+) -> dict[tuple[str, ...], list[tuple[str, ...]]]:
+    """``core -> longer cores of the table that contain it`` (e.g. Hewlett Packard ->
+    Hewlett Packard Enterprise). Cores without a longer container are omitted."""
+    cores = {c for names in table.values() for c in names}
+    out: dict[tuple[str, ...], list[tuple[str, ...]]] = {}
+    for short in cores:
+        longer = [c for c in cores if _contains(c, short)]
+        if longer:
+            out[short] = longer
+    return out
+
+
+def name_in_title(
+    title: str,
+    cores: Iterable[tuple[str, ...]],
+    shadows: dict[tuple[str, ...], list[tuple[str, ...]]] | None = None,
+) -> bool:
     """True if any core name appears as contiguous whole tokens of ``title``.
 
-    One-word cores count only if listed in :data:`SINGLE_WORD_NAMES`.
+    One-word cores count only if listed in :data:`SINGLE_WORD_NAMES`. A core is skipped when
+    a longer core that contains it (``shadows``, from :func:`shadowing_cores`) also appears in
+    the title: "Hewlett Packard Enterprise" names HPE, not HPQ ("Hewlett Packard").
     """
     padded = " " + " ".join(normalize_tokens(title)) + " "
+
+    def found(core: tuple[str, ...]) -> bool:
+        return " " + " ".join(core) + " " in padded
+
     for core in cores:
         if not core or (len(core) == 1 and core[0] not in SINGLE_WORD_NAMES):
             continue
-        if " " + " ".join(core) + " " in padded:
+        if found(core) and not any(found(c) for c in (shadows or {}).get(core, ())):
+            return True
+    return False
+
+
+# Comma list of 3+ upper-case symbols ("CVX, AJG, ADM, BAC, XOM"): round-up headlines.
+_LIST_TOKEN = rf"[A-Z][A-Z.]{{0,5}}(?![{_ALNUM}])"
+_COMMA_LIST = re.compile(rf"(?<![{_ALNUM}]){_LIST_TOKEN}(?:\s*,\s*{_LIST_TOKEN}){{2,}}")
+
+
+def symbol_in_comma_list(title: str, symbol: str) -> bool:
+    """True if ``symbol`` is a member of a comma list of 3 or more symbols in ``title``."""
+    for match in _COMMA_LIST.finditer(title):
+        if symbol in {m.strip() for m in match.group(0).split(",")}:
             return True
     return False
 
@@ -183,7 +226,10 @@ def load_name_table(paths: Iterable[Path]) -> dict[str, set[tuple[str, ...]]]:
     """``symbol -> {core names}`` from constituents CSVs (``Symbol`` + ``Name`` or ``Security``).
 
     Symbols use ``.`` as share-class separator (``BRK-B`` -> ``BRK.B``, as canonical ids do).
-    Every snapshot is merged: a symbol keeps all its names.
+    Every snapshot is merged WITHOUT dates: a symbol keeps all its names whatever the headline
+    date. In the pinned table all 116 symbols with more than one name were checked: they are
+    renames or mergers of the same company, with no unrelated reuse of a symbol. Keying names by
+    snapshot date is deferred (see docs/data_notes.md).
     """
     table: dict[str, set[tuple[str, ...]]] = {}
     for path in paths:
@@ -201,17 +247,21 @@ def title_names_company(rows: pd.DataFrame, table: dict[str, set[tuple[str, ...]
     """Per row: does ``title`` name the company of ``ticker_raw`` / ``ticker`` (canonical)?
 
     Both symbols are tried with the symbol rule, and the names of both in ``table`` with the
-    name rule. A missing title is False.
+    name rule. A symbol that only appears as a member of a comma list of 3+ symbols
+    (:func:`symbol_in_comma_list`, a round-up) does not count; the name rule is not affected.
+    Longer names of the table shadow names they contain (:func:`name_in_title`). A missing
+    title is False.
     """
+    shadows = shadowing_cores(table)
     out = []
     for title, raw, canon in zip(rows["title"], rows["ticker_raw"], rows["ticker"], strict=True):
         if not isinstance(title, str):
             out.append(False)
             continue
         symbols = {s for s in (raw, canon) if isinstance(s, str) and s}
-        hit = any(symbol_in_title(title, s) for s in symbols)
+        hit = any(symbol_in_title(title, s) and not symbol_in_comma_list(title, s) for s in symbols)
         if not hit:
             cores = set().union(*(table.get(s, set()) for s in symbols))
-            hit = name_in_title(title, cores)
+            hit = name_in_title(title, cores, shadows)
         out.append(hit)
     return pd.Series(out, index=rows.index, dtype=bool)

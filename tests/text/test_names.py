@@ -8,6 +8,7 @@ from nsa.text.names import (
     load_name_table,
     name_in_title,
     normalize_tokens,
+    symbol_in_comma_list,
     symbol_in_title,
     title_names_company,
 )
@@ -136,3 +137,55 @@ def test_title_names_company_uses_raw_and_canonical_symbols():
     got = title_names_company(rows, table)
     assert got.tolist() == [True, True, False, True, False, True, False]
     assert got.index.equals(rows.index)
+
+
+def test_minor_word_list_updates():
+    assert "aes" not in SINGLE_WORD_NAMES
+    for sym in ("CMS", "PSA", "COO"):
+        assert sym in COMMON_WORD_SYMBOLS
+
+
+@pytest.mark.parametrize(
+    ("title", "sym", "listed"),
+    [
+        ("Daily Dividend Report: CVX, AJG, ADM, BAC, XOM", "XOM", True),
+        ("Financial Sector Update for 06/05/2018: FRC,NTRS,MKTX", "MKTX", True),
+        ("Construction Stock Q1 Earnings Due on May 3: FLR, PWR & MDC", "PWR", False),
+        ("AAPL, MSFT deal talk", "AAPL", False),
+        ("CVX, AJG, ADM lead; XOM lags", "XOM", False),  # XOM is not a list member
+        ("AAPL, MSFT, Google team up", "AAPL", False),  # "Google" is not a symbol
+    ],
+)
+def test_symbol_in_comma_list(title, sym, listed):
+    assert symbol_in_comma_list(title, sym) is listed
+
+
+def test_comma_list_round_up_not_rescued_by_symbol():
+    table = {"XOM": {("exxon", "mobil")}, "AAPL": {("apple",)}}
+    rows = pd.DataFrame(
+        {
+            "title": [
+                "Daily Dividend Report: CVX, AJG, ADM, BAC, XOM",
+                "AAPL, MSFT deal talk",
+                "Exxon Mobil leads: CVX, BP, XOM",  # name rescue is not affected by lists
+            ],
+            "ticker_raw": ["XOM", "AAPL", "XOM"],
+            "ticker": ["XOM", "AAPL", "XOM"],
+        }
+    )
+    assert title_names_company(rows, table).tolist() == [False, True, True]
+
+
+def test_longer_name_in_table_shadows_shorter_one():
+    table = {
+        "HPQ": {("hewlett", "packard")},
+        "HPE": {("hewlett", "packard", "enterprise")},
+    }
+    rows = pd.DataFrame(
+        {
+            "title": ["Hewlett Packard Enterprise cuts jobs", "Hewlett Packard beats"] * 2,
+            "ticker_raw": ["HPQ", "HPQ", "HPE", "HPE"],
+            "ticker": ["HPQ", "HPQ", "HPE", "HPE"],
+        }
+    )
+    assert title_names_company(rows, table).tolist() == [False, True, True, False]
