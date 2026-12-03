@@ -194,7 +194,8 @@ def extend_prices(
     a slow one-symbol second pass for empty answers) from ``fnspid_last_date`` to
     :func:`extension_end` and pinned under ``snapshot`` (default: today). A re-download whose
     sha256 differs from the symbol's latest entry in the committed ``results/raw_manifest.json``
-    emits a warning and is listed in ``sha_changed``. Rows after ``extension_end`` are dropped
+    emits a warning naming the cause (the pinned snapshot started too late, or Yahoo revised its
+    history) and is listed in ``sha_changed``. Rows after ``extension_end`` are dropped
     before anything is saved, and the extension passes ``guard.check``.
 
     Writes ``data/processed/prices_ext/<stem>.parquet`` per extended file (stale files there are
@@ -221,6 +222,7 @@ def extend_prices(
 
     # 1. Pinned snapshots: reuse, else fetch (grouped by start day) and pin.
     snaps: dict[str, tuple[pd.DataFrame, date]] = {}
+    too_late: dict[str, str] = {}  # ticker -> why its valid pinned snapshot is not reused
     need: dict[pd.Timestamp, list[str]] = {}
     for row in todo.itertuples(index=False):
         found = dl.load_yahoo_snapshot(raw, symbol[row.ticker])
@@ -229,6 +231,11 @@ def extend_prices(
             snaps[row.ticker] = found
         else:
             need.setdefault(last, []).append(row.ticker)
+            if found is not None:
+                too_late[row.ticker] = (
+                    f"the pinned snapshot {found[1].isoformat()} starts too late (first bar "
+                    f"{_iso(found[0]['date'].min())}, needed by {_iso(_next_session(last))})"
+                )
     reasons: dict[str, str] = {}
     sha_changed: list[str] = []
     for start, tickers in sorted(need.items()):
@@ -253,9 +260,13 @@ def extend_prices(
                 old = committed.get(symbol[t])
                 if old is not None and old[1] != dl.sha256_file(path):
                     sha_changed.append(t)
+                    if t in too_late:  # a longer window: a different file is expected
+                        why = f"re-downloaded because {too_late[t]}"
+                    else:
+                        why = "re-downloaded: Yahoo revised its history (or the alias changed)"
                     warnings.warn(
-                        f"Yahoo snapshot of {symbol[t]} re-downloaded with a sha256 different "
-                        f"from the committed results/raw_manifest.json (revision {old[0]})",
+                        f"Yahoo snapshot of {symbol[t]} {why}; its sha256 differs from the "
+                        f"committed results/raw_manifest.json (revision {old[0]})",
                         stacklevel=2,
                     )
                 snaps[t] = (bars, snapshot)

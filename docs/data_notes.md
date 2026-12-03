@@ -97,8 +97,9 @@ and FB/META (2020-07-02). FNSPID stays the primary source; Yahoo fills the rest 
 - A pinned snapshot is reused only if it starts no later than the session after the FNSPID last
   day (otherwise it is fetched again). When a re-download's sha256 differs from the symbol's
   latest entry in the committed `results/raw_manifest.json`, `extend-prices` warns and names the
-  ticker: Yahoo revised its history (or the alias changed), so the extension is no longer the
-  committed one. Truncated files that did not need extending are listed as `not_needed`.
+  ticker and the cause: the pinned snapshot started too late (a longer window, so a different
+  file is expected), or else Yahoo revised its history (or the alias changed). Either way the
+  extension is no longer the committed one. An identical re-download gives no warning. Truncated files that did not need extending are listed as `not_needed`.
   A ticker listed in `results/jump_reference_mismatch.csv` (e.g. AMCR) is still extended, with
   `reference_mismatch: flags rate X%` in `detail`: its Yahoo bars disagreed with FNSPID on many
   jump-check days, so its Yahoo rows deserve a second look.

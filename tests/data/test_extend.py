@@ -184,12 +184,28 @@ def test_snapshot_reused_when_sha_matches(tmp_path):
     # a corrupted snapshot (sha mismatch) is downloaded again under the new date
     snap = s.paths.raw / "yahoo" / "2026-12-02" / "AAA.parquet"
     snap.write_bytes(snap.read_bytes() + b"x")
-    with pytest.warns(UserWarning, match="sha256 different from the committed"):
+    with pytest.warns(UserWarning, match="Yahoo revised its history"):
         rep = extend_prices(trunc, s, snapshot=date(2026, 12, 9), **kw)
     assert rep.sha_changed == ["AAA"]  # Yahoo's bars changed since the committed manifest
     assert "AAA" in [sym for syms, _, _ in fake.calls for sym in syms][n_calls:]
     assert rep.per_ticker.set_index("ticker").loc["AAA", "snapshot"] == "2026-12-09"
     assert (s.paths.raw / "yahoo" / "2026-12-09" / "AAA.parquet").is_file()
+
+
+def test_identical_redownload_gives_no_sha_warning(tmp_path):
+    import warnings
+
+    s = _repo(tmp_path)
+    fake = FakeYahoo({"AAA": _yahoo_aaa()})
+    trunc = find_truncated(s, guard_from_settings(s))
+    kw = {"fetch": fake, "pause": 0, "sleep": lambda x: None}
+    extend_prices(trunc, s, snapshot=date(2026, 12, 2), **kw)  # writes the committed manifest
+    (s.paths.raw / "yahoo" / "2026-12-02" / "AAA.parquet").unlink()  # forces a re-download
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        rep = extend_prices(trunc, s, snapshot=date(2026, 12, 9), **kw)
+    assert rep.sha_changed == []
+    assert rep.per_ticker.set_index("ticker").loc["AAA", "snapshot"] == "2026-12-09"
 
 
 def test_source_column(tmp_path):
@@ -270,10 +286,14 @@ def test_snapshot_refetched_when_it_starts_too_late(tmp_path):
     trunc = find_truncated(s, guard_from_settings(s))
     late = _px("AAA", ["2020-07-08", "2021-12-31"], base=50.0)  # misses 07-02 and 07-06
     dl.save_yahoo_snapshot(s.paths.raw, "AAA", late, date(2026, 12, 1))
+    dl.write_public_manifest(s.paths.raw, s.paths.results / "raw_manifest.json")  # committed
     fake = FakeYahoo({"AAA": _yahoo_aaa()})
-    rep = extend_prices(
-        trunc, s, snapshot=date(2026, 12, 2), fetch=fake, pause=0, sleep=lambda x: None
-    )
+    with pytest.warns(UserWarning, match="starts too late") as rec:
+        rep = extend_prices(
+            trunc, s, snapshot=date(2026, 12, 2), fetch=fake, pause=0, sleep=lambda x: None
+        )
+    assert not any("revised" in str(w.message) for w in rec)
+    assert rep.sha_changed == ["AAA"]
     assert "AAA" in [sym for syms, _, _ in fake.calls for sym in syms]
     row = rep.per_ticker.set_index("ticker").loc["AAA"]
     assert row["snapshot"] == "2026-12-02" and row["join_date"] == "2020-07-06"
