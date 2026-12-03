@@ -99,6 +99,9 @@ and FB/META (2020-07-02). FNSPID stays the primary source; Yahoo fills the rest 
   latest entry in the committed `results/raw_manifest.json`, `extend-prices` warns and names the
   ticker: Yahoo revised its history (or the alias changed), so the extension is no longer the
   committed one. Truncated files that did not need extending are listed as `not_needed`.
+  A ticker listed in `results/jump_reference_mismatch.csv` (e.g. AMCR) is still extended, with
+  `reference_mismatch: flags rate X%` in `detail`: its Yahoo bars disagreed with FNSPID on many
+  jump-check days, so its Yahoo rows deserve a second look.
 - The rows strictly after the FNSPID last day go to `data/processed/prices_ext/<stem>.parquet`
   (same `ticker_raw` as the FNSPID file); `data/processed/prices/` is never modified.
   `load_prices` appends them with `source = "yahoo"` (FNSPID rows: `fnspid`); FNSPID wins on any

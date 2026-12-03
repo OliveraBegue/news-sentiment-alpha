@@ -22,6 +22,7 @@ import warnings
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -155,6 +156,23 @@ def _iso(ts) -> str | None:
     return None if ts is None or pd.isna(ts) else pd.Timestamp(ts).date().isoformat()
 
 
+def _with_mismatch_note(per: pd.DataFrame, results: Path) -> pd.Series:
+    """``detail`` of ``per`` with ``reference_mismatch: flags rate X%`` for the tickers listed
+    in ``results/jump_reference_mismatch.csv`` (Yahoo served another security on their
+    jump-check days): they are still extended, but that Yahoo data deserves a second look."""
+    path = results / "jump_reference_mismatch.csv"
+    detail = per["detail"].astype("object")
+    if not path.is_file():
+        return detail
+    rate = pd.read_csv(path, comment="#").set_index("ticker")["flag_rate"]
+    for i, t in per["ticker"].items():
+        if t in rate.index:
+            note = f"reference_mismatch: flags rate {rate[t]:.1%}"
+            old = detail[i]
+            detail[i] = note if old is None or pd.isna(old) else f"{old}; {note}"
+    return detail
+
+
 def extend_prices(
     truncated: pd.DataFrame,
     settings: Settings,
@@ -184,7 +202,9 @@ def extend_prices(
     artifact ``results/price_extension.csv`` (:data:`EXTENSION_COLUMNS`; ``close_ratio`` and
     ``adj_close_ratio`` are Yahoo / FNSPID on ``overlap_date``, the FNSPID last day, when Yahoo
     has it). Truncated files that did not need extending are listed with status
-    ``not_needed``; ``detail`` holds the reason a symbol returned nothing.
+    ``not_needed``; ``detail`` holds the reason a symbol returned nothing, and
+    ``reference_mismatch: flags rate X%`` for a ticker listed in
+    ``results/jump_reference_mismatch.csv`` (still extended).
     """
     if fetch is None:
         from nsa.data import prices as prices_mod
@@ -310,6 +330,7 @@ def extend_prices(
             }
         )
     per = pd.DataFrame(rows, columns=EXTENSION_COLUMNS).sort_values("ticker", kind="stable")
+    per["detail"] = _with_mismatch_note(per, settings.paths.results)
     per = per.reset_index(drop=True)
     per["n_rows_added"] = per["n_rows_added"].astype("int64")
     dl.write_public_manifest(raw, settings.paths.results / "raw_manifest.json")

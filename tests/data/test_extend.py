@@ -308,6 +308,27 @@ def test_alias_collision_raises_before_any_fetch(tmp_path):
     assert fake.calls == []
 
 
+def test_reference_mismatch_ticker_still_extended_with_a_note(tmp_path):
+    # AMCR-like: the jump check found Yahoo serving another security on most days
+    s = _repo(tmp_path)
+    s.paths.results.mkdir(parents=True, exist_ok=True)
+    pd.DataFrame(
+        {"ticker": ["AAA", "ZZZ"], "n_compared": [2037, 900], "n_flagged": [475, 90],
+         "flag_rate": [475 / 2037, 0.1]}
+    ).to_csv(s.paths.results / "jump_reference_mismatch.csv", index=False)  # fmt: skip
+    fake = FakeYahoo({"AAA": _yahoo_aaa()})
+    rep = extend_prices(
+        find_truncated(s, guard_from_settings(s)), s, snapshot=date(2026, 12, 2), fetch=fake,
+        pause=0, sleep=lambda x: None,
+    )  # fmt: skip
+    per = rep.per_ticker.set_index("ticker")
+    assert per.loc["AAA", "status"] == "extended"
+    assert per.loc["AAA", "detail"] == "reference_mismatch: flags rate 23.3%"
+    assert pd.isna(per.loc["BBB", "detail"])  # not in the mismatch list
+    art = pd.read_csv(s.paths.results / "price_extension.csv", comment="#").set_index("ticker")
+    assert art.loc["AAA", "detail"] == "reference_mismatch: flags rate 23.3%"
+
+
 def test_fully_overlapped_extension_raises(tmp_path):
     s = _repo(tmp_path)
     _write(s, "prices_ext", {"AAA": _px("AAA", FNSPID_AAA[-2:], base=7.0)})  # nothing new
