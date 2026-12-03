@@ -329,6 +329,16 @@ def test_reference_mismatch_ticker_still_extended_with_a_note(tmp_path):
     assert art.loc["AAA", "detail"] == "reference_mismatch: flags rate 23.3%"
 
 
+def test_extension_row_in_the_holdout_raises_even_when_truncating(tmp_path):
+    s = _repo(tmp_path)
+    _write(s, "prices_ext", {"AAA": _px("AAA", ["2020-07-06", "2022-01-03"], base=7.0)})
+    g = guard_from_settings(s)
+    with pytest.raises(ValueError, match="Yahoo extension of AAA has rows on or after"):
+        load_prices(["AAA"], s, g, truncate=True)
+    with pytest.raises(ValueError, match="on or after 2022-01-01"):
+        load_returns(["AAA"], s, g, truncate=True)
+
+
 def test_fully_overlapped_extension_raises(tmp_path):
     s = _repo(tmp_path)
     _write(s, "prices_ext", {"AAA": _px("AAA", FNSPID_AAA[-2:], base=7.0)})  # nothing new

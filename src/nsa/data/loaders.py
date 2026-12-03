@@ -117,7 +117,8 @@ def load_prices(
     :func:`prices_ext_dir` (same ``ticker_raw``). FNSPID wins: extension rows dated on or before
     the FNSPID file's last pre-holdout date (the date ``nsa data extend-prices`` extends from) are
     dropped, so the sources never interleave; an extension left with no row raises
-    ``ValueError`` (stale: re-run ``nsa data extend-prices``). Price levels are not comparable
+    ``ValueError`` (stale: re-run ``nsa data extend-prices``), and so does any extension row on
+    or after the holdout start, even with ``truncate``. Price levels are not comparable
     across the join (adjustment bases differ); :func:`load_returns` marks the join day's returns
     invalid. Extension files without an FNSPID file are ignored.
     """
@@ -139,7 +140,13 @@ def load_prices(
         frames.append(own)
         if stem in ext:
             more = pd.read_parquet(ext[stem]).assign(ticker_raw=stem)
-            pre = own.loc[own["date"] < pd.Timestamp(guard.holdout_start), "date"]
+            holdout = pd.Timestamp(guard.holdout_start)
+            if (more["date"] >= holdout).any():  # never truncated away: extensions stop before
+                raise ValueError(
+                    f"Yahoo extension of {stem} has rows on or after {holdout.date()} "
+                    "(the holdout); re-run `nsa data extend-prices`"
+                )
+            pre = own.loc[own["date"] < holdout, "date"]
             if len(pre):
                 more = more[more["date"] > pre.max()]
             if more.empty:
