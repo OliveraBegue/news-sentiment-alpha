@@ -227,8 +227,8 @@ crosscheck-members matches price files by canonical id (the `FB` file serves MET
 
 ## Headlines repeated across tickers (`nsa text repeated-headlines`)
 
-- One headline (same `headline_hash`) is often attached to many tickers on the same session: market wraps, sector round-ups, stories about another company. `nsa.text.repeats` counts, per (`headline_hash`, session), the distinct **canonical** tickers (`TickerMap`; FB and META are one company); each (canonical ticker, headline_hash, session) counts once whatever the number of raw rows or source files. Sessions follow the date-only convention (news stamped D → first session strictly after D). `filter_repeated` drops every row whose headline sits on more than `text.repeated_headline_max_tickers` tickers in its session.
-- Only headlines are read; no price or return. The threshold was chosen from the development period (sessions before 2022-01-01) only.
+- One headline (same `headline_hash`) is often attached to many tickers on the same session: market wraps, sector round-ups, stories about another company. `nsa.text.repeats` counts, per (`headline_hash`, session), the distinct **canonical** tickers (`TickerMap`; FB and META are one company); each (canonical ticker, headline_hash, session) counts once whatever the number of raw rows or source files. Sessions follow the date-only convention (news stamped D → first session strictly after D). `filter_repeated` applies the rule below.
+- Only headlines are read; no price or return. The rule was chosen from development-period headlines (sessions before 2022-01-01) only.
 - Development distribution of `n_tickers` (`results/repeated_headlines.csv`, section `dev_distribution`; rows = headline rows, headlines = distinct headline-sessions; `n_tickers` counted over both sources):
 
   | source | n_tickers | rows | share rows | headlines | share headlines |
@@ -246,6 +246,34 @@ crosscheck-members matches price files by canonical id (the `FB` file serves MET
   | Nasdaq | 6–10 | 33,343 | 3.0% | 8,322 | 1.2% |
   | Nasdaq | >10 | 13,525 | 1.2% | 1,301 | 0.2% |
 
-- Threshold: **3** (the value proposed in the plan). A headline about a merger or a supplier deal names 2–3 companies, so 2 and 3 are kept; from 4 tickers on the headline is more likely a round-up. The distribution has no sharp break that argues for another value: the headline shares fall smoothly (All_external 9.5% at 2, 6.8% at 3, 6.7% at 4–5 together; Nasdaq 21.6%, 11.6%, 7.1%). Alternatives, development rows removed: threshold 3 → All_external 1,278,495 (39.9%), Nasdaq 188,160 (17.0%); threshold 5 → 815,471 (25.5%) and 46,868 (4.2%); threshold 10 → 470,119 (14.7%) and 13,525 (1.2%).
-- Rows removed at 3, by session year (section `removed`): All_external 24–33% in 2010–2014, 39–50% in 2015–2020; Nasdaq 11–34% in 2010–2021 (14.2% in 2021). For information, holdout Nasdaq: 16.5% in 2022 and 72.0% in 2023 (680,327 of 944,954 rows), which is the 2023 one-headline-on-many-tickers attachment (944,176 rows, 191,008 distinct headlines). Rows with no session (stamped before the first panel session or after `data_end`) are not counted and not removed.
-- Caveat: the filter removes about 40% of All_external development rows, and the share rises over time (24% in 2012, 50% in 2018), so the per-ticker news volume after filtering is not comparable across years without this column. Later plans should report results with and without the filter, or at a looser threshold, as a robustness check.
+- **Rule (decision by Víctor, 2026-12-03).** Keep a row if its headline sits on **1** canonical ticker in the session, **or** on 2–3 tickers **and the title names the attached company** (`text.repeated_headline_max_tickers: 1`, `text.repeated_headline_rescue_max: 3`, `text.repeated_headline_rescue: true`). Basis: hand-sampled development rows, precision of "the headline is genuinely about the attached company" per `n_tickers` bucket (Task 7 review, strict, pooled over sources): n=1 77%, n=2 13%, n=3 13%, n=4–5 3%, n>5 0%. A blanket threshold of 3 (the plan's first proposal) keeps buckets whose rows are mostly about another company; n=1 alone loses most of the coverage. The rescue keeps the 2–3-ticker rows whose title points at the company. No return was looked at.
+- **Names the company** (`nsa.text.names`):
+  - *Symbol*: the attached canonical ticker or its `ticker_raw`, as a whole upper-case token (`AAPL`, `AAPL's`), or in the marked forms `(SYM)`, `NYSE:SYM`, `NASDAQ:SYM`, `$SYM`. Symbols of 1–2 characters and the listed common-word symbols (`COMMON_WORD_SYMBOLS`: ALL, ARE, NOW, KEY, CAT, LOW, PEAK, GPS, USB, ICE, …) match only in the marked forms.
+  - *Name*: ticker → company name from the public `datasets/s-and-p-500-companies` `data/constituents.csv`, pinned at six commits (late 2012, 2016, 2018, 2020, 2022, 2026-11; `sources.sp500_names_commits`, sha256 in `data/raw/MANIFEST.json` and `results/raw_manifest.json`, downloaded by `nsa data download --only sp500-names`). The project's pinned data held no names (the fja05680 constituents file has tickers only; FNSPID has no name column). One snapshot of current members covers only 56% of development members, hence the union of snapshots; a symbol keeps every name it had. Names and titles are normalised alike (accents stripped, casefold, punctuation = separator); legal suffixes (inc, corp, co, company, companies, cos, ltd, plc, holdings, group, the, class a/b/c, n.v., s.a., lp, llc, .com) are dropped; the core name must appear as contiguous whole tokens in order. A one-word core counts only if it is in `SINGLE_WORD_NAMES` (325 of the 367 one-word cores in the table); the 42 excluded are ordinary words, places or surnames (Target, Gap, Ball, Visa, Southern, Williams, News, Fox, Dow, Nasdaq, …), which need the symbol.
+  - Coverage: **91.6%** of development member tickers (688 of 751 canonical ids) have a name. Misses are mostly companies that left the index before late 2012 or were short-lived members (e.g. XTO, GENZ, CEPH, NYT); they can still be rescued by symbol.
+  - Validation: 30 rescued development rows (seed 7) read by hand: 20 genuinely about the attached company (**67%**, vs 13% for unscreened n=2–3 rows). The misses are list-style round-ups that name the ticker among others ("Daily Dividend Report: CVX, AJG, ADM, BAC, XOM", sector updates, earnings calendars, ETF flows).
+  - Rescued development rows (n=2–3, title names the company): All_external 97,634 of 648,699 (15.1%); Nasdaq 126,472 of 504,362 (25.1%).
+- **n_tickers is counted over both sources jointly**, which is the rule applied. This introduces a structural break for Nasdaq: until All_external ends (2020-06-12), a Nasdaq headline also counts the tickers All_external attached it to, so its `n_tickers` is higher than its own file alone would give; afterwards only Nasdaq contributes. The artifact gives both counts side by side (section `removed`, `counting` = `joint` / `per_source`). Development rows removed, canonical rule:
+
+  | year | All_external joint | All_external per-source | Nasdaq joint | Nasdaq per-source |
+  |---|---|---|---|---|
+  | 2010 | 46.7% | 46.7% | 67.4% | 67.4% |
+  | 2011 | 46.6% | 46.4% | 60.7% | 58.9% |
+  | 2012 | 43.8% | 42.6% | 59.7% | 44.1% |
+  | 2013 | 54.2% | 52.5% | 67.3% | 51.4% |
+  | 2014 | 56.8% | 54.9% | 57.1% | 43.6% |
+  | 2015 | 57.6% | 56.7% | 51.1% | 41.9% |
+  | 2016 | 57.0% | 56.9% | 50.8% | 50.2% |
+  | 2017 | 61.1% | 59.5% | 56.8% | 52.3% |
+  | 2018 | 63.7% | 62.6% | 54.2% | 48.7% |
+  | 2019 | 60.1% | 59.9% | 42.2% | 40.4% |
+  | 2020 | 59.2% | 59.2% | 49.9% | 49.9% |
+  | 2021 | – | – | 41.5% | 41.5% |
+  | 2022 (holdout) | – | – | 48.2% | 48.2% |
+  | 2023 (holdout) | – | – | 81.4% | 81.4% |
+
+  Development totals (joint): All_external 1,829,560 of 3,203,276 rows removed (57.1%); Nasdaq 566,050 of 1,106,703 (51.1%). Over all years 3,297,881 of 5,543,344 rows are removed and 286,477 rescued. Holdout Nasdaq 2023 loses 81.4% (the 2023 one-headline-on-many-tickers attachment); 2022 48.2%. Rows with no session are kept and not counted.
+- **Coverage cost** (section `coverage`): median, over development member ticker-sessions with a full window, of the number of sessions with at least one kept headline in the 252 sessions strictly before (`trailing_news_days`, joint counting): no filter **87**; n≤3 **64**; n=1 plus rescue (the rule) **47**; n=1 only **39**. The Task 7 review measured 85 / 63 / 45 (n=1 or symbol in title) / 38 on its own definition.
+- **Robustness variants** stay computable and never overwrite the canonical artifact: `nsa text repeated-headlines --max-tickers 3 --no-rescue` → `results/repeated_headlines_max3.csv`; `--no-filter` → `results/repeated_headlines_nofilter.csv`; `--max-tickers 1 --no-rescue` → `results/repeated_headlines_max1.csv`. Any non-default rule gets a suffixed file name.
+- `filter_repeated` needs `n_tickers` of the full keyed news (both sources, all dates). Called on a subset it must receive `counts=count_tickers(full)` (or `headline_ticker_counts`), otherwise it undercounts.
+- Caveat: the rule removes more than half of development rows in both sources and the share drifts by year (All_external 44% in 2012 to 64% in 2018), so per-ticker news volume is not comparable across years without this column. Later plans report results under the variants as robustness checks.
