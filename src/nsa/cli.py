@@ -979,6 +979,8 @@ def text_repeated_headlines(
     )
     first = ["section", "source_file", "bucket", "year", "max_tickers"]
     table = table[first + [c for c in table.columns if c not in first]]
+    ints = ["year", "max_tickers", "rows", "headlines", "rows_in", "rows_removed"]
+    table[ints] = table[ints].astype("Int64")  # blanks, not floats, in the long table
     out = write_artifact(table, settings.paths.results / "repeated_headlines.csv", settings)
     with pd.option_context("display.width", 200, "display.max_columns", 20):
         typer.echo(dist.to_string(index=False))
