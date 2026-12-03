@@ -107,40 +107,44 @@ notes:
 
 # Yahoo Finance symbols for companies Yahoo serves under a later symbol (canonical id -> Yahoo
 # symbol). Used only to fetch Yahoo bars (jump check, price extension). Each entry is accepted
-# on evidence from `nsa data yahoo-aliases --propose` (results/yahoo_alias_candidates.csv):
-# Pearson correlation of FNSPID vs Yahoo close-to-close returns > 0.99 on >= 60 common valid
-# pre-holdout days (vendor splice dates excluded). Rejected 2026-12-02: PEAK -> DOC (corr
-# 0.9825 on 3270 days); no Yahoo data for COG -> CTRA, CDAY -> DAY, DISCA/DISCK -> WBD.
+# on evidence from `nsa data yahoo-aliases --propose` (results/yahoo_alias_candidates.csv),
+# FNSPID vs Yahoo close-to-close returns on common valid pre-holdout days (vendor splice dates
+# excluded): >= 60 days, >= 95% of them within 1%, and Pearson correlation > 0.99 on the days
+# within 10% (robust to a few vendor bad prints; PEAK -> DOC has two, on 2019-11-05/06).
+# Rejected 2026-12-03 (no Yahoo data for the candidate symbol): COG -> CTRA, CDAY -> DAY,
+# DISCA/DISCK -> WBD.
 yahoo_aliases:
-  # corr 0.9992 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 0.9992 (robust 0.9992, 0 outliers), 99.8% within 1% on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-03)
   ABC: COR
-  # corr 1.0000 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 1.0000 (robust 1.0000, 0 outliers), 100.0% within 1% on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-03)
   ADS: BFH
-  # corr 1.0000 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 1.0000 (robust 1.0000, 0 outliers), 100.0% within 1% on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-03)
   ANTM: ELV
-  # corr 1.0000 on 3270 days 2009-01-05..2021-12-31 (nsa data yahoo-aliases --propose, 2026-12-03)
+  # corr 1.0000 (robust 1.0000, 0 outliers), 100.0% within 1% on 3270 days 2009-01-05..2021-12-31 (nsa data yahoo-aliases --propose, 2026-12-03)
   BK: BNY
-  # corr 0.9997 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 0.9997 (robust 0.9997, 0 outliers), 100.0% within 1% on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-03)
   BLL: BALL
-  # corr 0.9997 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 0.9997 (robust 0.9997, 0 outliers), 100.0% within 1% on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-03)
   CTL: LUMN
-  # corr 1.0000 on 2147 days 2011-09-19..2020-04-01 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 1.0000 (robust 1.0000, 0 outliers), 100.0% within 1% on 2147 days 2011-09-19..2020-04-01 (nsa data yahoo-aliases --propose, 2026-12-03)
   FBHS: FBIN
-  # corr 1.0000 on 2778 days 2010-12-16..2021-12-31 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 1.0000 (robust 1.0000, 0 outliers), 100.0% within 1% on 2778 days 2010-12-16..2021-12-31 (nsa data yahoo-aliases --propose, 2026-12-03)
   FLT: CPAY
-  # corr 0.9996 on 2884 days 2009-01-05..2020-06-19 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 0.9996 (robust 0.9996, 0 outliers), 99.9% within 1% on 2884 days 2009-01-05..2020-06-19 (nsa data yahoo-aliases --propose, 2026-12-03)
   GPS: GAP
-  # corr 0.9989 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 0.9989 (robust 0.9989, 0 outliers), 99.3% within 1% on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-03)
   HFC: DINO
-  # corr 0.9996 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 0.9996 (robust 0.9996, 0 outliers), 99.9% within 1% on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-03)
   LB: BBWI
-  # corr 1.0000 on 2884 days 2009-01-05..2020-06-19 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 1.0000 (robust 1.0000, 0 outliers), 100.0% within 1% on 2884 days 2009-01-05..2020-06-19 (nsa data yahoo-aliases --propose, 2026-12-03)
   MMC: MRSH
-  # corr 1.0000 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 1.0000 (robust 1.0000, 0 outliers), 100.0% within 1% on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-03)
   MYL: VTRS
-  # corr 0.9998 on 333 days 2019-03-11..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 0.9998 (robust 0.9998, 0 outliers), 100.0% within 1% on 333 days 2019-03-11..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-03)
   NLOK: GEN
-  # corr 1.0000 on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 0.9825 (robust 1.0000, 2 outliers), 99.9% within 1% on 3270 days 2009-01-05..2021-12-31 (nsa data yahoo-aliases --propose, 2026-12-03)
+  PEAK: DOC
+  # corr 1.0000 (robust 1.0000, 0 outliers), 100.0% within 1% on 2893 days 2009-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-03)
   RE: EG
-  # corr 0.9996 on 1384 days 2015-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-02)
+  # corr 0.9996 (robust 0.9996, 0 outliers), 100.0% within 1% on 1384 days 2015-01-05..2020-07-02 (nsa data yahoo-aliases --propose, 2026-12-03)
   WYND: TNL
