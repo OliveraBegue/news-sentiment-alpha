@@ -789,6 +789,7 @@ def render_data_audit(
     )
     w("")
     ext = pd.read_csv(res / "price_extension.csv", dtype={"snapshot": str})
+    ext = ext[ext["status"] != "not_needed"]  # membership ended with the file: nothing to add
     done = ext[ext["status"] == "extended"]
     left = ext[ext["status"] != "extended"]
     left_s = "; ".join(

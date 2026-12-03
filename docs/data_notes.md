@@ -158,6 +158,13 @@ crosscheck-members matches price files by canonical id (the `FB` file serves MET
   Every symbol still empty after the chunked pass is asked again alone, with a growing wait
   (`--slow-pause`, 8 s then 16 s). `jump_check_missing.csv` and `price_extension.csv` record
   the reason per ticker (`empty: <yfinance text>` or `error: <exception>`).
+  Checked by hand on 2026-12-03: the symbols that stay empty after the slow pass are not
+  throttled. `Ticker(sym).history(period="max")` returns 0-2 rows for AVB, EA, EQR, K, HOLX,
+  AES, DFS, CTRA..., while AAPL returns its full history in the same minute. Yahoo has dropped
+  their history (acquired, taken private or renamed by 2026). BK is served as BNY (alias
+  accepted). The Yahoo check therefore covers fewer tickers each year, and the "missing" list
+  of a later re-run can differ (AES appeared in the 2026-12-03 run). Prices still come from
+  FNSPID; only their Yahoo cross-check is lost.
 - **Yahoo aliases.** Companies Yahoo serves under a later symbol (ANTM -> ELV, ...) are looked
   up through `yahoo_aliases:` in `configs/ticker_map.yaml` (canonical id -> Yahoo symbol; part
   of the config hash). `nsa data yahoo-aliases --propose` measures each candidate (a built-in

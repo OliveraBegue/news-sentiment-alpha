@@ -179,14 +179,14 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
         res / "price_extension.csv",
         pd.DataFrame(
             {
-                "ticker": ["GOOGL", "NFLX", "XLNX"],
-                "status": ["extended", "extended", "missing_on_yahoo"],
-                "fnspid_last_date": ["2020-04-01", "2020-06-19", "2020-07-02"],
-                "join_date": ["2020-04-02", "2020-06-22", None],
-                "last_added": ["2021-12-31", "2021-12-31", None],
-                "n_rows_added": [442, 387, 0],
-                "snapshot": ["2026-12-02", "2026-12-02", None],
-                "close_ratio": [0.05, 0.1, None],
+                "ticker": ["GOOGL", "NFLX", "XLNX", "OLD"],
+                "status": ["extended", "extended", "missing_on_yahoo", "not_needed"],
+                "fnspid_last_date": ["2020-04-01", "2020-06-19", "2020-07-02", "2020-07-02"],
+                "join_date": ["2020-04-02", "2020-06-22", None, None],
+                "last_added": ["2021-12-31", "2021-12-31", None, None],
+                "n_rows_added": [442, 387, 0, 0],
+                "snapshot": ["2026-12-02", "2026-12-02", None, None],
+                "close_ratio": [0.05, 0.1, None, None],
             }
         ),
     )
