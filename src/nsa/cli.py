@@ -680,6 +680,7 @@ def data_tz_audit(
     """Audit the timezone and time precision of news timestamps; write results/tz_audit/*.csv."""
     import duckdb
 
+    from nsa.artifacts import write_artifact
     from nsa.config import load_settings
     from nsa.data import loaders
     from nsa.data.tz_audit import hour_histogram, reaction_test, time_precision_table
@@ -703,11 +704,12 @@ def data_tz_audit(
     # Returns with every validity rule (joins, jump flags, vendor splices), pre-holdout.
     returns = loaders.load_returns(None, settings, guard, truncate=True)
     out = settings.paths.results / "tz_audit"
-    out.mkdir(parents=True, exist_ok=True)
-    precision.to_csv(out / "time_precision.csv", index=False)
-    hour_histogram(timed, by="source_file").to_csv(out / "hour_histogram.csv")
+    write_artifact(precision, out / "time_precision.csv", settings)
+    hours = hour_histogram(timed, by="source_file").reset_index()
+    write_artifact(hours, out / "hour_histogram.csv", settings)
     by_pub = hour_histogram(timed)
-    by_pub[by_pub.sum().nlargest(30).index].to_csv(out / "hour_histogram_by_publisher.csv")
+    by_pub = by_pub[by_pub.sum().nlargest(30).index].reset_index()
+    write_artifact(by_pub, out / "hour_histogram_by_publisher.csv", settings)
     result = reaction_test(
         timed,
         returns,
@@ -715,7 +717,7 @@ def data_tz_audit(
         cutoff=settings.news.cutoff,
         market_tz=settings.news.market_tz,
     )
-    result.to_csv(out / "reaction_test.csv", index=False)
+    write_artifact(result, out / "reaction_test.csv", settings)
     typer.echo(precision.to_string(index=False))
     typer.echo(f"rows with a time component (pre-holdout): {len(timed)}")
     typer.echo(result.to_string(index=False))

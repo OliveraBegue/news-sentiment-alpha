@@ -1,3 +1,4 @@
+import json
 from datetime import time
 
 import numpy as np
@@ -173,3 +174,43 @@ def test_reaction_test_treats_invalid_returns_as_missing():
     none = reaction_test(news, rets, ["UTC"]).iloc[0]
     assert full["n"] == 150
     assert none["n"] == 0 and none["n_zero_or_nan_ret"] == full["n_dedup"] - full["n_unmatched"]
+
+
+def test_tz_audit_command_writes_artifacts_with_meta(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    from nsa.cli import app
+
+    from .test_loaders import _cli_repo
+
+    root = _cli_repo(tmp_path, monkeypatch)
+    sp = root / "data" / "raw" / "sp500"
+    sp.mkdir(parents=True)
+    (sp / "S&P 500 Historical Components & Changes (Updated).csv").write_text(
+        'date,tickers\n2021-12-01,"AAA,BBB"\n', encoding="utf-8"
+    )
+    (root / "results").mkdir()
+    (root / "results" / "jump_flags.csv").write_text("ticker,date\n", encoding="utf-8")
+    part = root / "data" / "processed" / "news" / "year=2021"
+    part.mkdir(parents=True)
+    pd.DataFrame(
+        {
+            "ts_source": pd.to_datetime(["2021-12-29 15:30:00", "2021-12-30 00:00:00"]),
+            "ticker_raw": ["AAA", "BBB"],
+            "title": ["t1", "t2"],
+            "headline_hash": ["h1", "h2"],
+            "publisher": ["Pub", "Pub"],
+            "source_file": ["All_external.csv", "All_external.csv"],
+        }
+    ).to_parquet(part / "p.parquet", index=False)
+    result = CliRunner().invoke(app, ["data", "tz-audit"])
+    assert result.exit_code == 0, result.output
+    out = root / "results" / "tz_audit"
+    names = ["time_precision", "hour_histogram", "hour_histogram_by_publisher", "reaction_test"]
+    for name in names:
+        meta = json.loads((out / f"{name}.csv.meta.json").read_text(encoding="utf-8"))
+        assert {"commit", "config_hash"} <= set(meta)
+    hours = pd.read_csv(out / "hour_histogram.csv").set_index("hour")
+    assert hours["All_external.csv"].sum() == 1
+    by_pub = pd.read_csv(out / "hour_histogram_by_publisher.csv").set_index("hour")
+    assert by_pub["Pub"].sum() == 1
