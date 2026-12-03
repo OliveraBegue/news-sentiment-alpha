@@ -13,8 +13,10 @@ from nsa import __version__
 app = typer.Typer(help="news-sentiment-alpha research pipeline.", no_args_is_help=True)
 data_app = typer.Typer(help="Data acquisition and processing commands.", no_args_is_help=True)
 report_app = typer.Typer(help="Reporting commands.", no_args_is_help=True)
+text_app = typer.Typer(help="Headline cleaning and scoring commands.", no_args_is_help=True)
 app.add_typer(data_app, name="data")
 app.add_typer(report_app, name="report")
+app.add_typer(text_app, name="text")
 
 
 # Commands that may load holdout-guarded data WITHOUT truncation, and so honour
@@ -62,6 +64,12 @@ def data_group(ctx: typer.Context) -> None:
 @report_app.callback()
 def report_group(ctx: typer.Context) -> None:
     """Reporting commands."""
+    _reject_unlock_flag(ctx, ctx.invoked_subcommand)
+
+
+@text_app.callback()
+def text_group(ctx: typer.Context) -> None:
+    """Headline cleaning and scoring commands."""
     _reject_unlock_flag(ctx, ctx.invoked_subcommand)
 
 
@@ -936,3 +944,46 @@ def report_data_audit(
         data_end=settings.dates.data_end,
     )
     typer.echo(f"wrote {out_md}")
+
+
+@text_app.command("repeated-headlines")
+def text_repeated_headlines(
+    max_tickers: Annotated[
+        int | None,
+        typer.Option(help="Threshold to report (default: text.repeated_headline_max_tickers)."),
+    ] = None,
+) -> None:
+    """Measure headlines repeated across tickers; write results/repeated_headlines.csv.
+
+    Reads headlines only (no prices or returns). The n_tickers distribution covers development
+    sessions only; removals are reported for every source and session year.
+    """
+    import pandas as pd
+
+    from nsa.artifacts import write_artifact
+    from nsa.config import load_settings
+    from nsa.text.repeats import distribution_table, filter_repeated, load_keyed_news
+
+    settings = load_settings()
+    threshold = max_tickers or settings.text.repeated_headline_max_tickers
+    keyed = load_keyed_news(settings)
+    dist = distribution_table(keyed, until=settings.dates.holdout_start)
+    _, report = filter_repeated(keyed, threshold)
+    removed = pd.DataFrame(report["by_source_year"])
+    table = pd.concat(
+        [
+            dist.assign(section="dev_distribution"),
+            removed.assign(section="removed", max_tickers=threshold),
+        ],
+        ignore_index=True,
+    )
+    first = ["section", "source_file", "bucket", "year", "max_tickers"]
+    table = table[first + [c for c in table.columns if c not in first]]
+    out = write_artifact(table, settings.paths.results / "repeated_headlines.csv", settings)
+    with pd.option_context("display.width", 200, "display.max_columns", 20):
+        typer.echo(dist.to_string(index=False))
+        typer.echo(removed.to_string(index=False))
+    typer.echo(
+        f"max_tickers={threshold} rows_in={report['rows_in']} "
+        f"rows_removed={report['rows_removed']} wrote {out}"
+    )
