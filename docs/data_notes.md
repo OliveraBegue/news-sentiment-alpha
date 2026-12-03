@@ -109,17 +109,21 @@ and FB/META (2020-07-02). FNSPID stays the primary source; Yahoo fills the rest 
   overlap (extension rows on or before the file's last pre-holdout date are dropped; an
   extension left empty raises). `include_extensions=False` gives FNSPID only (the crosschecks, jump check and vendor
   splice count use that).
-- 97 of 135 files were extended (38,025 rows, all to 2021-12-31; snapshot 2026-12-02), including
-  GOOGL, NFLX and META, so all five FAANG cover 2017-08..2021-12 completely. 38 symbols return
+- Run of 2026-12-03 at the committed aliases (figures regenerate in
+  `results/price_extension.csv`, the source of truth): 109 of 135 files needing an extension
+  were extended (42,643 rows, all to 2021-12-31; pinned snapshot 2026-12-02, reused without
+  network), including GOOGL, NFLX and META, so all five FAANG cover 2017-08..2021-12
+  completely; ANTM, ABC and MMC are now extended through their aliases. 26 symbols return
   nothing from Yahoo, mostly companies acquired or renamed since (e.g. ATVI, TWTR, XLNX, CERN,
-  CTXS, ANTM, ABC, MMC); they stay truncated. Per file: `results/price_extension.csv`.
+  CTXS, COG, DISCA/DISCK); they stay truncated.
 - **Adjustment basis at the join.** Yahoo's bars are adjusted as of the download (2026), FNSPID's
   as of its own download, so price LEVELS are not comparable across the join. On the FNSPID last
-  day the Yahoo/FNSPID close ratio is 1 for 82 files, an exact split ratio for 8 (GOOGL 1/20,
-  NFLX 1/10, ISRG and SHW 1/3, MCHP, MKC and SRE 1/2, AMCR 5: splits after the join leaking
-  back), and a spin-off-like ratio for 7 (BDX, HON, ILMN, IP, MMM, O, SPGI); the adj_close
-  ratio also carries dividends (median 0.89 of the close ratio). Level-based features must not
-  span the join.
+  day (same run; the `close_ratio`/`adj_close_ratio` columns of `results/price_extension.csv`)
+  the Yahoo/FNSPID close ratio is 1 for 92 of the 109 files, an exact split ratio for 8 (GOOGL
+  1/20, NFLX 1/10, ISRG and SHW 1/3, MCHP, MKC and SRE 1/2, AMCR 5: splits after the join
+  leaking back), and a spin-off-like ratio for 9 (BDX, FBHS, HON, ILMN, IP, LB, MMM, O, SPGI);
+  the adj_close ratio also carries dividends (median 0.89 of the close ratio). Level-based
+  features must not span the join.
 - **Join day.** `load_returns` marks `ret_cc` and `ret_co` invalid on each file's first Yahoo row
   (`loaders.invalidate_joins`), whatever the gap count says. Vendor splice dates are FNSPID's and
   are not applied to Yahoo rows. Segments and jump flags apply to the merged file as before
@@ -165,8 +169,8 @@ crosscheck-members matches price files by canonical id (the `FB` file serves MET
   Checked by hand on 2026-12-03: the symbols that stay empty after the slow pass are not
   throttled. `Ticker(sym).history(period="max")` returns 0-2 rows for AVB, EA, EQR, K, HOLX,
   AES, DFS, CTRA..., while AAPL returns its full history in the same minute. Yahoo has dropped
-  their history (acquired, taken private or renamed by 2026). BK is served as BNY (alias
-  accepted). The Yahoo check therefore covers fewer tickers each year, and the "missing" list
+  their history (acquired, taken private or renamed by 2026). BK is served as BNY and PEAK as DOC
+  (aliases accepted). The Yahoo check therefore covers fewer tickers each year, and the "missing" list
   of a later re-run can differ (AES appeared in the 2026-12-03 run). Prices still come from
   FNSPID; only their Yahoo cross-check is lost.
 - **Yahoo aliases.** Companies Yahoo serves under a later symbol (ANTM -> ELV, ...) are looked
