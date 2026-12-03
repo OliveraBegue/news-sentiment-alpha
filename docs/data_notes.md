@@ -200,5 +200,26 @@ crosscheck-members matches price files by canonical id (the `FB` file serves MET
 ## FNSPID news timestamps (`nsa data tz-audit`)
 
 - About 99% of FNSPID timestamps are date-only (exactly 00:00:00); only about 56k pre-holdout rows carry a time (`results/tz_audit/time_precision.csv`).
-- The time zone of the remaining timed rows is unidentifiable: the reaction test on "shares are trading higher/lower" headlines ties UTC and America/New_York (n=758, hit_rate_same 0.817 vs hit_rate_prev 0.531, after canonicalising tickers). For `All_external.csv` the stamped date is the publication day (the Nasdaq file, the only holdout source, is untested); news stamped D feeds the first session after D to avoid look-ahead.
+- The time zone of the remaining timed rows is unidentifiable: the reaction test on "shares are trading higher/lower" headlines ties UTC and America/New_York (n=758, hit_rate_same 0.817 vs hit_rate_prev 0.531, after canonicalising tickers). For `All_external.csv` the stamped date is the publication day (the Nasdaq file, the only holdout source, is tested below with date-only headlines); news stamped D feeds the first session after D to avoid look-ahead.
 - Therefore all timestamps are treated as date-only: news stamped D feeds the first session strictly after D. `news.source_tz` is a placeholder, not evidence.
+
+### Date-only reaction test per source (`results/tz_audit/date_only_reaction.csv`)
+
+- Question: does a date-only headline stamped D describe the move of session D−1, D or D+1? The headline sign is compared with `ret_cc` (validated returns, pre-holdout) at each offset. Only date-only rows dated on a trading session enter, deduplicated on (ticker, headline_hash, D). Look-ahead (a stamp earlier than publication) would show up as a D+1 peak.
+- Patterns (named groups `up`/`down`; titles matching both directions are dropped as ambiguous):
+  - `SHARES_TRADING_PATTERN = shares are trading (higher|lower)`: All_external only (0 matches in the Nasdaq file).
+  - `MOVE_PATTERN = \b(?:(?P<up>soars|jumps|surges)|(?P<down>plunges|tumbles|sinks))\b` (case-insensitive, on the title), chosen from the Nasdaq titles. Third-person verbs only, because base forms ("could surge", "a jump") are often nouns or forward-looking; "slides" is excluded because of "Earnings Call Slides" titles. Nasdaq date-only matches before the holdout: 6,722 (2009–2019), 1,241 (2020), 957 (2021), 8,920 in total. All_external: 28,135 (2009–2019) and 1,081 (2020).
+- Results (hit rate, Wilson 95% CI in the CSV):
+
+  | pattern | source | period | D−1 | D | D+1 |
+  |---|---|---|---|---|---|
+  | shares trading | All_external | all (n≈10.4k) | 0.508 | **0.900** | 0.546 |
+  | moves | All_external | all (n≈19.1k) | 0.587 | **0.612** | 0.508 |
+  | moves | Nasdaq | 2009–2019 (n≈6.3k) | **0.606** | 0.592 | 0.521 |
+  | moves | Nasdaq | 2020 (n≈1.1k) | 0.561 | **0.665** | 0.475 |
+  | moves | Nasdaq | 2021 (n≈0.9k) | 0.553 | **0.602** | 0.504 |
+  | moves | Nasdaq | all (n≈8.3k) | 0.594 | **0.603** | 0.513 |
+
+- Reading: D+1 sits at about 0.5 in every source and period, with confidence intervals clear of D, so no stamp runs ahead of publication. Nasdaq 2009–2019 has D−1 ≥ D, but the confidence intervals overlap ([0.594, 0.618] vs [0.580, 0.604]). The same move-words pattern also has a high D−1 on All_external, whose stamps the "shares are trading" pattern confirms as the publication day, so this is mostly a property of the pattern: recap headlines come after the move. In 2020 and 2021, next to the holdout, Nasdaq peaks clearly at D.
+- Ruling (controller, 2026-12-03): the convention stays, for Nasdaq too (news stamped D → first session strictly after D). At worst, Nasdaq stamps in 2009–2019 run up to one day late. That makes the signal stale, never early, which is the conservative direction.
+- Requirement for later plans: report results per news source and per period (2009–2019, 2020, 2021), and run one robustness check that shifts Nasdaq 2009–2019 dates by +1 day.
