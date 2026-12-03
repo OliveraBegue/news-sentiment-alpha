@@ -39,6 +39,34 @@ def yahoo_symbol(ticker: str, aliases: dict[str, str] | None = None) -> str:
     return ticker.replace(".", "-")
 
 
+def yahoo_symbols(tickers, aliases: dict[str, str] | None = None) -> dict[str, str]:
+    """:func:`yahoo_symbol` of each in-scope canonical ticker, refusing ambiguous aliases.
+
+    Raises ``ValueError`` when two in-scope tickers resolve to the same Yahoo symbol, or when an
+    alias target equals another in-scope ticker's own symbol (its Yahoo bars would be read as
+    the aliased company's). An alias target that only has a FNSPID file outside the scope
+    (ABC -> COR, BK -> BNY, NLOK -> GEN) is allowed."""
+    tickers = sorted(set(tickers))
+    out = {t: yahoo_symbol(t, aliases) for t in tickers}
+    problems = []
+    by_symbol: dict[str, list[str]] = {}
+    for t, sym in out.items():
+        by_symbol.setdefault(sym, []).append(t)
+    for sym, ts in sorted(by_symbol.items()):
+        if len(ts) > 1:
+            problems.append(f"{', '.join(ts)} -> {sym} (same Yahoo symbol)")
+    own = {yahoo_symbol(t): t for t in tickers}
+    for t in tickers:
+        target = (aliases or {}).get(t)
+        if target is not None and own.get(target, t) != t:
+            problems.append(f"{t} -> {target} (the own symbol of in-scope {own[target]})")
+    if problems:
+        raise ValueError(
+            "ambiguous yahoo_aliases in configs/ticker_map.yaml: " + "; ".join(problems)
+        )
+    return out
+
+
 def _valid_returns(prices: pd.DataFrame) -> pd.DataFrame:
     r = daily_returns(prices, sessions_covering(prices))
     return r.loc[r["ret_cc_valid"], ["ticker_raw", "date", "ret_cc"]]

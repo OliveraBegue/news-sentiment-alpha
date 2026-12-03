@@ -30,7 +30,7 @@ from nsa.artifacts import write_artifact
 from nsa.config import Settings
 from nsa.data import download as dl
 from nsa.data.calendar import trading_sessions
-from nsa.data.jumps import fetch_reference_slow, yahoo_symbol
+from nsa.data.jumps import fetch_reference_slow, yahoo_symbol, yahoo_symbols
 from nsa.data.loaders import (
     constituents_path,
     load_prices,
@@ -196,7 +196,7 @@ def extend_prices(
     raw = settings.paths.raw
     todo = truncated[truncated["needs_extension"]].reset_index(drop=True)
     aliases = ticker_map(settings).yahoo_aliases
-    symbol = {t: yahoo_symbol(t, aliases) for t in todo["ticker"]}
+    symbol = yahoo_symbols(todo["ticker"], aliases)  # raises on an ambiguous alias
     committed = _committed_shas(settings.paths.results / "raw_manifest.json")
 
     # 1. Pinned snapshots: reuse, else fetch (grouped by start day) and pin.

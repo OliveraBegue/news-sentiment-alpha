@@ -295,6 +295,19 @@ def test_yahoo_alias_used_for_fetch(tmp_path):
     assert set(ext["ticker_raw"]) == {"AAA"}
 
 
+def test_alias_collision_raises_before_any_fetch(tmp_path):
+    s = _repo(tmp_path)
+    tm = s.paths.root / "configs" / "ticker_map.yaml"
+    tm.write_text(tm.read_text(encoding="utf-8") + "yahoo_aliases:\n  AAA: GOOGL\n")
+    fake = FakeYahoo({"GOOGL": _yahoo_aaa()})
+    with pytest.raises(ValueError, match="AAA -> GOOGL"):
+        extend_prices(
+            find_truncated(s, guard_from_settings(s)), s, snapshot=date(2026, 12, 2), fetch=fake,
+            pause=0, sleep=lambda x: None,
+        )  # fmt: skip
+    assert fake.calls == []
+
+
 def test_fully_overlapped_extension_raises(tmp_path):
     s = _repo(tmp_path)
     _write(s, "prices_ext", {"AAA": _px("AAA", FNSPID_AAA[-2:], base=7.0)})  # nothing new

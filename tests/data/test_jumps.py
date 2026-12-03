@@ -16,6 +16,7 @@ from nsa.data.jumps import (
     missing_on_reference,
     split_reference_mismatch,
     yahoo_symbol,
+    yahoo_symbols,
 )
 from nsa.data.loaders import load_returns
 from nsa.validation.holdout import guard_from_settings
@@ -72,6 +73,19 @@ def test_missing_reference_listed():
 
 def test_yahoo_symbol():
     assert yahoo_symbol("BRK.B") == "BRK-B" and yahoo_symbol("META") == "META"
+
+
+def test_yahoo_symbols_rejects_alias_collisions():
+    # an alias target with a FNSPID file that is not in scope stays allowed (ABC -> COR)
+    assert yahoo_symbols(["ABC", "BRK.B"], {"ABC": "COR"}) == {"ABC": "COR", "BRK.B": "BRK-B"}
+    # two in-scope tickers resolving to the same Yahoo symbol
+    with pytest.raises(ValueError, match=r"DISCA, DISCK -> WBD"):
+        yahoo_symbols(["DISCA", "DISCK"], {"DISCA": "WBD", "DISCK": "WBD"})
+    # an alias target that is another in-scope ticker's own symbol
+    with pytest.raises(ValueError, match=r"AAA -> BBB"):
+        yahoo_symbols(["AAA", "BBB"], {"AAA": "BBB"})
+    with pytest.raises(ValueError, match=r"AAA -> BBB"):  # even if BBB is aliased away
+        yahoo_symbols(["AAA", "BBB"], {"AAA": "BBB", "BBB": "CCC"})
 
 
 def test_fetch_reference_chunks_and_retries():

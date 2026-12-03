@@ -451,6 +451,7 @@ def data_jump_check(
         missing_on_reference,
         split_reference_mismatch,
         yahoo_symbol,
+        yahoo_symbols,
     )
     from nsa.data.loaders import load_prices, load_returns, ticker_map
 
@@ -478,7 +479,7 @@ def data_jump_check(
     local = local[keep & (local["date"] >= pd.Timestamp(start))]
     local = local.assign(ticker_raw=local["ticker"]).drop(columns=["ticker", "source"])
     aliases = ticker_map(settings).yahoo_aliases
-    canon_of = {yahoo_symbol(t, aliases): t for t in sorted(local["ticker_raw"].unique())}
+    canon_of = {sym: t for t, sym in yahoo_symbols(local["ticker_raw"].unique(), aliases).items()}
     ref, reasons = fetch_reference_slow(
         list(canon_of),
         start,
