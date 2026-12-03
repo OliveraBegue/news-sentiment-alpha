@@ -205,6 +205,50 @@ def test_jump_check_command(tmp_path, monkeypatch):
     assert seen[0] == ["AAA", "BBB"] and seen[-1] == ["BBB"]
 
 
+def test_jump_check_drops_mismatch_flags_and_reports_aliases_canonically(tmp_path, monkeypatch):
+    from typer.testing import CliRunner
+
+    import nsa.data.prices
+    from nsa.cli import app
+
+    root = _cli_with_members(tmp_path, monkeypatch, ["AAA", "BBB"])
+    tm = root / "configs" / "ticker_map.yaml"
+    tm.write_text("renames: []\nyahoo_aliases:\n  BBB: BBB2\n", encoding="utf-8")
+    dates = list(pd.bdate_range("2021-09-01", "2021-12-31").strftime("%Y-%m-%d"))
+    rng = np.random.default_rng(3)
+    ra, rb = rng.normal(0, 0.02, len(dates)), rng.normal(0, 0.02, len(dates))
+    pdir = root / "data" / "processed" / "prices"
+    _walk("AAA", ra, dates).to_parquet(pdir / "AAA.parquet", index=False)
+    _walk("BBB", rb, dates).to_parquet(pdir / "BBB.parquet", index=False)
+    rb2 = rb.copy()
+    rb2[30] += 0.03  # one genuine disagreement on the aliased symbol
+    yahoo = {
+        "AAA": _walk("AAA", rng.normal(0, 0.02, len(dates)), dates),  # another security
+        "BBB2": _walk("BBB2", rb2, dates),
+    }
+    seen: list[str] = []
+
+    def fake(tickers, start, end):
+        assert end < date(2022, 1, 1)
+        seen.extend(tickers)
+        frames = [yahoo[t] for t in tickers if t in yahoo]
+        return pd.concat(frames, ignore_index=True) if frames else _price_frame("X", [])
+
+    monkeypatch.setattr(nsa.data.prices, "fetch_yfinance", fake)
+    result = CliRunner().invoke(app, ["data", "jump-check", "--pause", "0", "--slow-pause", "0"])
+    assert result.exit_code == 0, result.output
+    assert "BBB2" in seen and "BBB" not in seen  # compared under its Yahoo symbol
+    mismatch = pd.read_csv(root / "results" / "jump_reference_mismatch.csv", comment="#")
+    assert mismatch["ticker"].tolist() == ["AAA"]
+    assert mismatch["n_flagged"].iloc[0] / mismatch["n_compared"].iloc[0] > 0.05
+    flags = pd.read_csv(root / "results" / "jump_flags.csv", comment="#")
+    assert "AAA" not in set(flags["ticker"])  # the mismatched ticker's flags are dropped
+    assert flags["ticker"].tolist() == ["BBB"]  # reported under its canonical id
+    assert flags["date"].tolist() == [dates[30]]
+    missing = pd.read_csv(root / "results" / "jump_check_missing.csv", comment="#")
+    assert missing.empty
+
+
 def test_jump_check_sample_needs_out_dir(tmp_path, monkeypatch):
     from typer.testing import CliRunner
 
