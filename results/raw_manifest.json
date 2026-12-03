@@ -63,6 +63,20 @@
     "bytes": 23502
   },
   {
+    "file": "yahoo/2026-12-02/BALL.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "303b3a8af1418feac8c54d738bc95e73094e48959b96eebde94148c427c858d4",
+    "bytes": 22893
+  },
+  {
+    "file": "yahoo/2026-12-02/BBWI.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "b10babc5ca5e092a9e458d781a5ee1aacf5fa3ec7898f9d5bb50a92113145957",
+    "bytes": 24013
+  },
+  {
     "file": "yahoo/2026-12-02/BDX.parquet",
     "source": "yahoo",
     "revision": "2026-12-02",
@@ -112,6 +126,13 @@
     "bytes": 23153
   },
   {
+    "file": "yahoo/2026-12-02/COR.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "7edf2709403d1ad2f76130155e6fe5015d1c844598496390c58f135562432fd8",
+    "bytes": 23205
+  },
+  {
     "file": "yahoo/2026-12-02/CSCO.parquet",
     "source": "yahoo",
     "revision": "2026-12-02",
@@ -133,11 +154,32 @@
     "bytes": 26442
   },
   {
+    "file": "yahoo/2026-12-02/DINO.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "33de9c8f766dd609bca379614f640a51dbc14cb309cf4bf1fcdf2ad035025130",
+    "bytes": 23059
+  },
+  {
     "file": "yahoo/2026-12-02/DLR.parquet",
     "source": "yahoo",
     "revision": "2026-12-02",
     "sha256": "8cb385fb7179b196d87600db16832082409978cc1b74ac90ab0edbae8c1a7be1",
     "bytes": 23650
+  },
+  {
+    "file": "yahoo/2026-12-02/EG.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "99a809cf20b8d365f59ff5d457d5648f86cb1346b8e9f25bfb0b0148e1da63d3",
+    "bytes": 23510
+  },
+  {
+    "file": "yahoo/2026-12-02/ELV.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "c233aa2948c624ad27c785b7b885046d4714c332e5a61c925ed76dba1d246071",
+    "bytes": 23756
   },
   {
     "file": "yahoo/2026-12-02/EQIX.parquet",
@@ -161,6 +203,13 @@
     "bytes": 26229
   },
   {
+    "file": "yahoo/2026-12-02/FBIN.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "d7ed0f70a943295c9d611a1386b059d8273ab9f88cc8f09a994d7908a73c6a40",
+    "bytes": 26539
+  },
+  {
     "file": "yahoo/2026-12-02/FCX.parquet",
     "source": "yahoo",
     "revision": "2026-12-02",
@@ -182,11 +231,25 @@
     "bytes": 23120
   },
   {
+    "file": "yahoo/2026-12-02/GAP.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "d77b126d0f56faeb601268fb3bfeb409db707eca950d2ca44be9e14444ad50fa",
+    "bytes": 23774
+  },
+  {
     "file": "yahoo/2026-12-02/GD.parquet",
     "source": "yahoo",
     "revision": "2026-12-02",
     "sha256": "4686717cea21dc05cccf1ccac4233031b638897427241099b5d95d11105da9d3",
     "bytes": 23886
+  },
+  {
+    "file": "yahoo/2026-12-02/GEN.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "5cd2aaf4530ceae18c3e306827ed5e98a08a8452b023cc42665a37c6bb40fd23",
+    "bytes": 21949
   },
   {
     "file": "yahoo/2026-12-02/GOOGL.parquet",
@@ -371,6 +434,13 @@
     "bytes": 23496
   },
   {
+    "file": "yahoo/2026-12-02/LUMN.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "55bb4fa46433223dc101701b3f333cdf8b8908a515943577f313008c4e43fe23",
+    "bytes": 21223
+  },
+  {
     "file": "yahoo/2026-12-02/MA.parquet",
     "source": "yahoo",
     "revision": "2026-12-02",
@@ -509,6 +579,13 @@
     "revision": "2026-12-02",
     "sha256": "a19edd5af978fac9d902466a4848d3a540f92c91ee62974c709c44e004bb9712",
     "bytes": 23498
+  },
+  {
+    "file": "yahoo/2026-12-02/MRSH.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "72f1a3c40211fef4a013bcdf8acb6af1accc9353be615ec5ed7af9c268efdc03",
+    "bytes": 23795
   },
   {
     "file": "yahoo/2026-12-02/NFLX.parquet",
@@ -712,6 +789,13 @@
     "revision": "2026-12-02",
     "sha256": "3c9b09122c07890f2f86a0e458204cf1f8d8d55ec5034389708729e5035a06f6",
     "bytes": 23464
+  },
+  {
+    "file": "yahoo/2026-12-02/VTRS.parquet",
+    "source": "yahoo",
+    "revision": "2026-12-02",
+    "sha256": "7fc274b7ba269ac6840013c293ace97096c1780fba278a9d50d551b6c4243180",
+    "bytes": 21165
   },
   {
     "file": "yahoo/2026-12-02/YUM.parquet",

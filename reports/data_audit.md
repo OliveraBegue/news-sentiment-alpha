@@ -22,7 +22,7 @@ All raw files are downloaded by `nsa data download` and recorded in `data/raw/MA
 | `sp500/S&P 500 Historical Components & Changes (Updated).csv` | https://raw.githubusercontent.com/fja05680/sp500 | `a2430f2af0c7` | 5.5 MB | `36326709d46d` |
 | `ff/F-F_Research_Data_Factors_daily_CSV.zip` | https://mba.tuck.dartmouth.edu/pages/faculty/ken.french | unpinned | 178 kB | `96c23b88e651` |
 | `ff/F-F_Momentum_Factor_daily_CSV.zip` | https://mba.tuck.dartmouth.edu/pages/faculty/ken.french | unpinned | 85 kB | `e56d5bc84554` |
-| `yahoo/2026-12-02/*.parquet` (97 files) | yahoo | `2026-12-02` | 2.3 MB | per file |
+| `yahoo/2026-12-02/*.parquet` (109 files) | yahoo | `2026-12-02` | 2.6 MB | per file |
 
 - **News and prices:** FNSPID (Dong, Fan and Peng, 2024, arXiv:2402.06698), Hugging Face dataset `Zihan1004/FNSPID` at a pinned revision. Licence CC BY-NC 4.0.
 - **Index membership:** point-in-time S&P 500 constituents from GitHub `fja05680/sp500` (MIT), at a pinned commit.
@@ -97,10 +97,10 @@ The field is labelled UTC, but that cannot be verified. Two checks on the timed 
 
 | assumed zone | headlines tested | sign agrees, same session | sign agrees, previous session |
 |---|---|---|---|
-| UTC | 758 | 0.817 | 0.531 |
-| America/New_York | 758 | 0.817 | 0.531 |
+| UTC | 764 | 0.818 | 0.531 |
+| America/New_York | 764 | 0.818 | 0.531 |
 
-Of 990 candidate headlines with a clock time, 220 had no price row for the assigned session (138 of the tickers involved have no price file at all) and 12 had a zero or missing return, leaving 758. The same-session hit rate (0.82) is far above the previous-session rate (0.53), so, **for `All_external.csv`, the stamped date is the publication day**. The time zone of the clock times remains unknown.
+Of 990 candidate headlines with a clock time, 213 had no price row for the assigned session (138 of the tickers involved have no price file at all) and 13 had a zero or missing return, leaving 764. The same-session hit rate (0.82) is far above the previous-session rate (0.53), so, **for `All_external.csv`, the stamped date is the publication day**. The time zone of the clock times remains unknown.
 
 *Limits of this evidence.* It rests on the timed `All_external.csv` headlines only (the Nasdaq file is 100% date-only and the only source in the holdout, so its stamps are untested). An independent reviewer check, not yet an artifact, used 11,442 date-only `All_external.csv` "shares are trading higher/lower" headlines (2010-2021): sign agreement with the same session 0.90, previous session 0.51, next session 0.55. If the Nasdaq file's stamps were ever earlier than publication, the convention below would leak there; that is not ruled out.
 
@@ -114,7 +114,7 @@ Of 990 candidate headlines with a clock time, 220 had no price row for the assig
 
 **Vendor splices.** FNSPID joins downloads made at different times, so prices on either side of a splice date are on different adjustment bases (for example AAPL closes at 364.11 on 2020-07-02 and at 93.46 on 2020-07-06, already adjusted for its August 2020 split). Over the 587 development members and FAANG (`nsa data vendor-splices`, `results/vendor_splices.csv`): on 2015-01-02, 23 of 534 one-session returns exceed 10% in absolute value, against 0 of 534 on the session before (2014-12-31); on 2020-07-06, 111 of 413 one-session returns exceed 10% in absolute value, against 3 of 518 on the session before (2020-07-02). `load_returns` marks the close-to-close and overnight returns of every file invalid on these dates (`prices.vendor_splice_dates` in the config), whether or not Yahoo flags them. Price levels, and probably volume, must not be compared across a splice date, so level-based features must not span one. The jump check's `likely_split_k` is only a diagnostic: a ratio such as MNST's k=2 on 2020-07-06 is its 2023 split leaking backwards, and it must never be used to repair returns.
 
-**Truncated files, extended with Yahoo.** Many FNSPID price files stop in mid-2020 although the company was still listed. 97 of the 135 truncated files that needed it were extended with Yahoo (38,025 rows, snapshot 2026-12-02); 38 remain truncated (not on Yahoo: ABC, ABMD, AGN, ALXN, ANTM, ATVI, BLL, CERN, CMA, COG, CTL, CTXS, CXO, DISCA, DISCK, DRE, ETFC, FBHS, FLIR, FRC, GPS, HFC, INFO, IPG, KSU, LB, MMC, MXIM, MYL, NBL, NLOK, PBCT, RE, SBNY, TIF, TWTR, VAR, XLNX). Development members whose membership outlives their file, plus FAANG, are extended to the day before the holdout (`nsa data extend-prices`, `results/price_extension.csv`); the raw Yahoo bars are pinned in `data/raw/yahoo/` with their sha256 in the manifest. FNSPID wins wherever both exist. The two sources are adjusted as of different dates, so price levels are not comparable across the join (on 2020-04-01 GOOGL's Yahoo close is 0.05 times FNSPID's, a later split leaking back), and the close-to-close and overnight returns of each file's first Yahoo day are invalid.
+**Truncated files, extended with Yahoo.** Many FNSPID price files stop in mid-2020 although the company was still listed. 109 of the 135 truncated files that needed it were extended with Yahoo (42,643 rows, snapshot 2026-12-02); 26 remain truncated (not on Yahoo: ABMD, AGN, ALXN, ATVI, CERN, CMA, COG, CTXS, CXO, DISCA, DISCK, DRE, ETFC, FLIR, FRC, INFO, IPG, KSU, MXIM, NBL, PBCT, SBNY, TIF, TWTR, VAR, XLNX). Development members whose membership outlives their file, plus FAANG, are extended to the day before the holdout (`nsa data extend-prices`, `results/price_extension.csv`); the raw Yahoo bars are pinned in `data/raw/yahoo/` with their sha256 in the manifest. FNSPID wins wherever both exist. The two sources are adjusted as of different dates, so price levels are not comparable across the join (on 2020-04-01 GOOGL's Yahoo close is 0.05 times FNSPID's, a later split leaking back), and the close-to-close and overnight returns of each file's first Yahoo day are invalid.
 
 **File names.** 259 of 7,693 price files have lower-case names (e.g. `nvda`). Tickers are upper-cased in the canonical id, so these files are matched normally.
 
@@ -128,6 +128,8 @@ Of 990 candidate headlines with a clock time, 220 had no price row for the assig
 On the all-ticker sample the mean is pulled down by a few tickers (LGOV, IBD, DXD, FLQM; none of which was a development-period S&P 500 member). On eligible members agreement is high; the weakest are MNST (corr 0.84; its largest one-day difference is 0.693 in log return, consistent with a 2:1 split recorded in only one source) and SUN (0.93).
 
 **Decision.** FNSPID stays the primary price source. 16 of 30 randomly sampled FNSPID tickers were not found on Yahoo, so switching would shrink the universe and could add survivorship bias; on eligible members the two sources agree closely. Because single days can disagree, Plan 2 adds a split/jump check (flag days where the two sources' returns differ by more than 1%) before any return is used.
+
+**Jump check.** `nsa data jump-check` flags 651 days in 313 tickers where FNSPID and Yahoo close-to-close returns differ by more than 1% (`results/jump_flags.csv`); `load_returns` marks them invalid. 3 tickers are reference mismatches, more than 5% of compared days flagged, i.e. Yahoo serves another or a merged company under the symbol: AMCR (23.3% of 2,037 days), CZR (52.2% of 1,833 days), TT (27.1% of 3,272 days). Their flags are not applied (`results/jump_reference_mismatch.csv`). 78 tickers returned nothing from Yahoo even after a slow one-symbol second pass (`results/jump_check_missing.csv`, with yfinance's reason); their returns have no Yahoo check. Accepted Yahoo symbol aliases (renamed companies) need a return correlation above 0.99 on at least 60 common days (`nsa data yahoo-aliases`).
 
 ## 5. Ticker mapping and universe
 
@@ -221,4 +223,4 @@ The pass is weaker than the headline number:
 
 ---
 
-Generated by `nsa report data-audit` | config_hash `c01c5ac3fbe4` | commit `f8ed8d0` | 2026-12-02
+Generated by `nsa report data-audit` | config_hash `6b3e44494241` | commit `d010953` | 2026-12-03

@@ -1,0 +1,79 @@
+ticker,yahoo_symbol,reason,detail
+ABMD,ABMD,no_yahoo_data,empty: possibly delisted; no timezone found
+AES,AES,no_yahoo_data,empty: possibly delisted; no price data found (1d 2009-01-01 -> 2022-01-01)
+AGN,AGN,no_yahoo_data,empty: possibly delisted; no timezone found
+ALTR,ALTR,no_yahoo_data,empty: possibly delisted; no timezone found
+ALXN,ALXN,no_yahoo_data,empty: possibly delisted; no timezone found
+ANSS,ANSS,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+ARNC,ARNC,no_yahoo_data,empty: possibly delisted; no timezone found
+ATGE,ATGE,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+ATVI,ATVI,no_yahoo_data,empty: possibly delisted; no timezone found
+AVB,AVB,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+BBBY,BBBY,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+BIG,BIG,no_yahoo_data,empty: possibly delisted; no timezone found
+CDAY,CDAY,no_yahoo_data,empty: possibly delisted; no timezone found
+CERN,CERN,no_yahoo_data,empty: possibly delisted; no timezone found
+CHK,CHK,no_yahoo_data,empty: possibly delisted; no timezone found
+CMA,CMA,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+COG,COG,no_yahoo_data,empty: possibly delisted; no timezone found
+CTLT,CTLT,no_yahoo_data,empty: possibly delisted; no timezone found
+CTRA,CTRA,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+CTXS,CTXS,no_yahoo_data,empty: possibly delisted; no timezone found
+CXO,CXO,no_yahoo_data,empty: possibly delisted; no timezone found
+DFS,DFS,no_yahoo_data,empty: possibly delisted; no timezone found
+DISCA,DISCA,no_yahoo_data,empty: possibly delisted; no timezone found
+DISCK,DISCK,no_yahoo_data,empty: possibly delisted; no timezone found
+DISH,DISH,no_yahoo_data,empty: possibly delisted; no timezone found
+DNR,DNR,no_yahoo_data,empty: possibly delisted; no timezone found
+DO,DO,no_yahoo_data,empty: possibly delisted; no timezone found
+DRE,DRE,no_yahoo_data,empty: possibly delisted; no timezone found
+EA,EA,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+ENDP,ENDP,no_yahoo_data,empty: possibly delisted; no timezone found
+EQR,EQR,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+ETFC,ETFC,no_yahoo_data,empty: possibly delisted; no timezone found
+FL,FL,no_yahoo_data,empty: possibly delisted; no timezone found
+FLIR,FLIR,no_yahoo_data,empty: possibly delisted; no timezone found
+FRC,FRC,no_yahoo_data,empty: possibly delisted; no timezone found
+FTR,FTR,no_yahoo_data,empty: possibly delisted; no timezone found
+HBI,HBI,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+HES,HES,no_yahoo_data,empty: possibly delisted; no timezone found
+HOLX,HOLX,no_yahoo_data,empty: possibly delisted; no timezone found
+IGT,IGT,no_yahoo_data,empty: possibly delisted; no timezone found
+INFO,INFO,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+IPG,IPG,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+JCP,JCP,no_yahoo_data,empty: possibly delisted; no timezone found
+JNPR,JNPR,no_yahoo_data,empty: possibly delisted; no timezone found
+JWN,JWN,no_yahoo_data,empty: possibly delisted; no timezone found
+K,K,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+KSU,KSU,no_yahoo_data,empty: possibly delisted; no timezone found
+LEG,LEG,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+LIFE,LIFE,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+LM,LM,no_yahoo_data,empty: possibly delisted; no timezone found
+LSI,LSI,no_yahoo_data,empty: possibly delisted; no timezone found
+MDP,MDP,no_yahoo_data,empty: possibly delisted; no timezone found
+MNK,MNK,no_yahoo_data,empty: possibly delisted; no timezone found
+MRO,MRO,no_yahoo_data,empty: possibly delisted; no timezone found
+MXIM,MXIM,no_yahoo_data,empty: possibly delisted; no timezone found
+NBL,NBL,no_yahoo_data,empty: possibly delisted; no timezone found
+ODP,ODP,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+PBCT,PBCT,no_yahoo_data,empty: possibly delisted; no timezone found
+PDCO,PDCO,no_yahoo_data,empty: possibly delisted; no timezone found
+PEAK,PEAK,no_yahoo_data,empty: possibly delisted; no timezone found
+PLL,PLL,no_yahoo_data,empty: possibly delisted; no timezone found
+PXD,PXD,no_yahoo_data,empty: possibly delisted; no timezone found
+QEP,QEP,no_yahoo_data,empty: possibly delisted; no timezone found
+QRVO,QRVO,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+RRD,RRD,no_yahoo_data,empty: possibly delisted; no timezone found
+SBNY,SBNY,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+SRCL,SRCL,no_yahoo_data,empty: possibly delisted; no timezone found
+SWN,SWN,no_yahoo_data,empty: possibly delisted; no timezone found
+TGNA,TGNA,no_yahoo_data,"empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+TIF,TIF,no_yahoo_data,empty: possibly delisted; no timezone found
+TWTR,TWTR,no_yahoo_data,empty: possibly delisted; no timezone found
+VAR,VAR,no_yahoo_data,empty: possibly delisted; no timezone found
+WBA,WBA,no_yahoo_data,empty: possibly delisted; no timezone found
+WPX,WPX,no_yahoo_data,empty: possibly delisted; no timezone found
+WRK,WRK,no_yahoo_data,empty: possibly delisted; no timezone found
+X,X,no_yahoo_data,empty: possibly delisted; no timezone found
+XEC,XEC,no_yahoo_data,empty: possibly delisted; no timezone found
+XLNX,XLNX,no_yahoo_data,empty: possibly delisted; no timezone found
