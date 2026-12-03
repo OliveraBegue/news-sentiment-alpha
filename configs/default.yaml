@@ -44,7 +44,9 @@ text:
   max_length: 64
   batch_size: 64
   lm_dictionary_sha256: null
-  # Placeholder until Task 7 measures the repeated-headline distribution.
+  # Rows whose headline sits on more than this many canonical tickers in one session are
+  # dropped (Task 7, chosen from the development n_tickers distribution only; see
+  # docs/data_notes.md and results/repeated_headlines.csv).
   repeated_headline_max_tickers: 3
 
 prices:

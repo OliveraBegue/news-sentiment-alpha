@@ -224,3 +224,28 @@ crosscheck-members matches price files by canonical id (the `FB` file serves MET
 - Caveats: the move pattern is noisy. In a sample of 25 matched Nasdaq rows, 17 were about another company or the market ("S&P 500 Surges" on a CVX row), so MOVE_PATTERN must not be read as the ticker's own move. The Wilson intervals assume independent rows; one headline is attached to several tickers (46.5% of matched Nasdaq rows), and rows on the same day are correlated, so the true intervals are wider. The D vs D+1 gap (about 7 points against a half-width of about 1.2) survives a design effect of 1.5–2. A cluster bootstrap by date is left to later plans.
 - Ruling (controller, 2026-12-03): the convention stays, for Nasdaq too (news stamped D → first session strictly after D). At worst, Nasdaq stamps in 2009–2019 run up to one day late. That makes the signal stale, never early, which is the conservative direction.
 - Requirement for later plans: report results per news source and per period (2009–2019, 2020, 2021), and run one robustness check that shifts Nasdaq 2009–2019 dates by +1 day.
+
+## Headlines repeated across tickers (`nsa text repeated-headlines`)
+
+- One headline (same `headline_hash`) is often attached to many tickers on the same session: market wraps, sector round-ups, stories about another company. `nsa.text.repeats` counts, per (`headline_hash`, session), the distinct **canonical** tickers (`TickerMap`; FB and META are one company); each (canonical ticker, headline_hash, session) counts once whatever the number of raw rows or source files. Sessions follow the date-only convention (news stamped D → first session strictly after D). `filter_repeated` drops every row whose headline sits on more than `text.repeated_headline_max_tickers` tickers in its session.
+- Only headlines are read; no price or return. The threshold was chosen from the development period (sessions before 2022-01-01) only.
+- Development distribution of `n_tickers` (`results/repeated_headlines.csv`, section `dev_distribution`; rows = headline rows, headlines = distinct headline-sessions; `n_tickers` counted over both sources):
+
+  | source | n_tickers | rows | share rows | headlines | share headlines |
+  |---|---|---|---|---|---|
+  | All_external | 1 | 1,276,082 | 39.8% | 1,275,892 | 72.9% |
+  | All_external | 2 | 320,685 | 10.0% | 167,097 | 9.5% |
+  | All_external | 3 | 328,014 | 10.2% | 118,492 | 6.8% |
+  | All_external | 4–5 | 463,024 | 14.5% | 117,270 | 6.7% |
+  | All_external | 6–10 | 345,352 | 10.8% | 48,228 | 2.8% |
+  | All_external | >10 | 470,119 | 14.7% | 23,357 | 1.3% |
+  | Nasdaq | 1 | 414,181 | 37.4% | 414,091 | 58.3% |
+  | Nasdaq | 2 | 293,628 | 26.5% | 153,559 | 21.6% |
+  | Nasdaq | 3 | 210,734 | 19.0% | 82,389 | 11.6% |
+  | Nasdaq | 4–5 | 141,292 | 12.8% | 50,079 | 7.1% |
+  | Nasdaq | 6–10 | 33,343 | 3.0% | 8,322 | 1.2% |
+  | Nasdaq | >10 | 13,525 | 1.2% | 1,301 | 0.2% |
+
+- Threshold: **3** (the value proposed in the plan). A headline about a merger or a supplier deal names 2–3 companies, so 2 and 3 are kept; from 4 tickers on the headline is more likely a round-up. The distribution has no sharp break that argues for another value: the headline shares fall smoothly (All_external 9.5% at 2, 6.8% at 3, 6.7% at 4–5 together; Nasdaq 21.6%, 11.6%, 7.1%). Alternatives, development rows removed: threshold 3 → All_external 1,278,495 (39.9%), Nasdaq 188,160 (17.0%); threshold 5 → 815,471 (25.5%) and 46,868 (4.2%); threshold 10 → 470,119 (14.7%) and 13,525 (1.2%).
+- Rows removed at 3, by session year (section `removed`): All_external 24–33% in 2010–2014, 39–50% in 2015–2020; Nasdaq 11–34% in 2010–2021 (14.2% in 2021). For information, holdout Nasdaq: 16.5% in 2022 and 72.0% in 2023 (680,327 of 944,954 rows), which is the 2023 one-headline-on-many-tickers attachment (944,176 rows, 191,008 distinct headlines). Rows with no session (stamped before the first panel session or after `data_end`) are not counted and not removed.
+- Caveat: the filter removes about 40% of All_external development rows, and the share rises over time (24% in 2012, 50% in 2018), so the per-ticker news volume after filtering is not comparable across years without this column. Later plans should report results with and without the filter, or at a looser threshold, as a robustness check.
