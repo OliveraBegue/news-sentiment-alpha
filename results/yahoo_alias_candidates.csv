@@ -1,23 +1,23 @@
-ticker,yahoo_symbol,n_overlap,corr,first,last,accepted,note
-ABC,COR,2893,0.9991665993003714,2009-01-05,2020-07-02,True,built-in candidate
-ADS,BFH,2893,0.9999930489463483,2009-01-05,2020-07-02,True,built-in candidate
-ANTM,ELV,2893,0.9999952889176168,2009-01-05,2020-07-02,True,built-in candidate
-BK,BNY,3270,0.9999724073516976,2009-01-05,2021-12-31,True,built-in candidate
-BLL,BALL,2893,0.9996576454314667,2009-01-05,2020-07-02,True,built-in candidate
-CDAY,DAY,0,,,,False,built-in candidate; yahoo empty: possibly delisted; no timezone found
-COG,CTRA,0,,,,False,"built-in candidate; yahoo empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
-CTL,LUMN,2893,0.9997274066798005,2009-01-05,2020-07-02,True,built-in candidate
-DISCA,WBD,0,,,,False,"built-in candidate; yahoo empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
-DISCK,WBD,0,,,,False,"built-in candidate; yahoo empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
-FBHS,FBIN,2147,0.9999898519830894,2011-09-19,2020-04-01,True,built-in candidate
-FLT,CPAY,2778,1.0,2010-12-16,2021-12-31,True,built-in candidate
-GPS,GAP,2884,0.9996109529390365,2009-01-05,2020-06-19,True,built-in candidate
-HFC,DINO,2893,0.9988612760845509,2009-01-05,2020-07-02,True,built-in candidate
-LB,BBWI,2893,0.9995812847956258,2009-01-05,2020-07-02,True,built-in candidate
-MMC,MRSH,2884,0.9999578677329948,2009-01-05,2020-06-19,True,built-in candidate
-MYL,VTRS,2893,0.9999999999696221,2009-01-05,2020-07-02,True,built-in candidate
-NLOK,GEN,333,0.9998358341532616,2019-03-11,2020-07-02,True,built-in candidate
-PEAK,DOC,3270,0.9824558974978664,2009-01-05,2021-12-31,False,built-in candidate
-PEAK,HCP,0,,,,False,ticker-map rename; yahoo empty: possibly delisted; no timezone found
-RE,EG,2893,0.999969120204185,2009-01-05,2020-07-02,True,built-in candidate
-WYND,TNL,1384,0.9996322797722839,2015-01-05,2020-07-02,True,built-in candidate
+ticker,yahoo_symbol,n_overlap,corr,share_within_1pct,n_outliers,corr_robust,first,last,accepted,note
+ABC,COR,2893,0.999166624248546,0.9979260283442793,0,0.999166624248546,2009-01-05,2020-07-02,True,built-in candidate
+ADS,BFH,2893,0.9999930493725188,1.0,0,0.9999930493725188,2009-01-05,2020-07-02,True,built-in candidate
+ANTM,ELV,2893,0.999995289157127,1.0,0,0.999995289157127,2009-01-05,2020-07-02,True,built-in candidate
+BK,BNY,3270,0.9999724063777229,1.0,0,0.9999724063777229,2009-01-05,2021-12-31,True,built-in candidate
+BLL,BALL,2893,0.9996576534826753,1.0,0,0.9996576534826753,2009-01-05,2020-07-02,True,built-in candidate
+CDAY,DAY,0,,,0,,,,False,built-in candidate; yahoo empty: possibly delisted; no timezone found
+COG,CTRA,0,,,0,,,,False,"built-in candidate; yahoo empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+CTL,LUMN,2893,0.9997274037488021,0.9996543380573799,0,0.9997274037488021,2009-01-05,2020-07-02,True,built-in candidate
+DISCA,WBD,0,,,0,,,,False,"built-in candidate; yahoo empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+DISCK,WBD,0,,,0,,,,False,"built-in candidate; yahoo empty: Data doesn't exist for startDate = 1230786000, endDate = 1641013200"
+FBHS,FBIN,2147,0.9999898506628904,1.0,0,0.9999898506628904,2011-09-19,2020-04-01,True,built-in candidate
+FLT,CPAY,2778,1.0,1.0,0,1.0,2010-12-16,2021-12-31,True,built-in candidate
+GPS,GAP,2884,0.9996109431140723,0.9993065187239945,0,0.9996109431140723,2009-01-05,2020-06-19,True,built-in candidate
+HFC,DINO,2893,0.9988612676650659,0.9930867611475976,0,0.9988612676650659,2009-01-05,2020-07-02,True,built-in candidate
+LB,BBWI,2893,0.9995812854330655,0.9986173522295195,0,0.9995812854330655,2009-01-05,2020-07-02,True,built-in candidate
+MMC,MRSH,2884,0.9999578691195552,1.0,0,0.9999578691195552,2009-01-05,2020-06-19,True,built-in candidate
+MYL,VTRS,2893,0.9999999999715433,1.0,0,0.9999999999715433,2009-01-05,2020-07-02,True,built-in candidate
+NLOK,GEN,333,0.9998358363439593,1.0,0,0.9998358363439593,2019-03-11,2020-07-02,True,built-in candidate
+PEAK,DOC,3270,0.9824558824960116,0.999388379204893,2,0.9999791335648419,2009-01-05,2021-12-31,True,built-in candidate
+PEAK,HCP,0,,,0,,,,False,ticker-map rename; yahoo empty: possibly delisted; no timezone found
+RE,EG,2893,0.9999691201881364,1.0,0,0.9999691201881364,2009-01-05,2020-07-02,True,built-in candidate
+WYND,TNL,1384,0.9996322866110766,1.0,0,0.9996322866110766,2015-01-05,2020-07-02,True,built-in candidate
