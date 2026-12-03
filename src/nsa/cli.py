@@ -678,12 +678,23 @@ def data_tz_audit(
     ] = None,
 ) -> None:
     """Audit the timezone and time precision of news timestamps; write results/tz_audit/*.csv."""
+    from datetime import timedelta
+
     import duckdb
+    import pandas as pd
 
     from nsa.artifacts import write_artifact
     from nsa.config import load_settings
     from nsa.data import loaders
-    from nsa.data.tz_audit import hour_histogram, reaction_test, time_precision_table
+    from nsa.data.calendar import trading_sessions
+    from nsa.data.tz_audit import (
+        MOVE_PATTERN,
+        SHARES_TRADING_PATTERN,
+        date_only_reaction,
+        hour_histogram,
+        reaction_test,
+        time_precision_table,
+    )
 
     settings = load_settings()
     prices_dir = loaders.prices_dir(settings)
@@ -718,9 +729,32 @@ def data_tz_audit(
         market_tz=settings.news.market_tz,
     )
     write_artifact(result, out / "reaction_test.csv", settings)
+    # Date-only headlines: does the date stamp D describe session D-1, D or D+1?
+    patterns = {"shares_trading": SHARES_TRADING_PATTERN, "moves": MOVE_PATTERN}
+    either = " OR ".join(
+        f"regexp_matches(title, '(?i){p}')"
+        for p in patterns.values()  # no quotes inside
+    )
+    con = duckdb.connect()
+    dated = con.sql(
+        f"SELECT * FROM ({src}) WHERE ts_source = date_trunc('day', ts_source) AND ({either})"
+    ).df()
+    con.close()
+    sessions = trading_sessions(
+        (returns["date"].min() - timedelta(days=14)).date(), holdout + timedelta(days=14)
+    )
+    parts = [
+        date_only_reaction(dated, returns, sessions, pat).assign(pattern=name)
+        for name, pat in patterns.items()
+    ]
+    reaction_d = pd.concat(parts, ignore_index=True)
+    reaction_d = reaction_d[["pattern", *[c for c in reaction_d.columns if c != "pattern"]]]
+    write_artifact(reaction_d, out / "date_only_reaction.csv", settings)
     typer.echo(precision.to_string(index=False))
     typer.echo(f"rows with a time component (pre-holdout): {len(timed)}")
     typer.echo(result.to_string(index=False))
+    typer.echo(f"date-only pattern rows (pre-holdout): {len(dated)}")
+    typer.echo(reaction_d.to_string(index=False))
 
 
 @data_app.command("unmatched-tickers")
