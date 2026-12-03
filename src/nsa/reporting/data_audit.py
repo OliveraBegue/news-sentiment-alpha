@@ -896,8 +896,10 @@ def render_data_audit(
         + ". Their flags are not applied (`results/jump_reference_mismatch.csv`). "
         f"{_n(len(jmiss))} tickers returned nothing from Yahoo even after a slow one-symbol "
         "second pass (`results/jump_check_missing.csv`, with yfinance's reason); their returns "
-        "have no Yahoo check. Accepted Yahoo symbol aliases (renamed companies) need a return "
-        "correlation above 0.99 on at least 60 common days (`nsa data yahoo-aliases`)."
+        "have no Yahoo check. Accepted Yahoo symbol aliases (renamed companies) need at least 60 "
+        "common days, at least 95% of them with returns within 1% of FNSPID, and a correlation "
+        "above 0.99 once days differing by more than 10% are left out "
+        "(`nsa data yahoo-aliases`)."
     )
     w("")
 

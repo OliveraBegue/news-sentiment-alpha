@@ -186,8 +186,11 @@ crosscheck-members matches price files by canonical id (the `FB` file serves MET
   for PEAK -> DOC (the same company): two FNSPID bad prints on 2019-11-05/06 pull the plain
   correlation below 0.99 although the fit without them is 0.99998. Those two days stay
   invalid in the returns through the jump check. An accepted alias is copied into the map by
-  hand with its evidence as a YAML comment. A reused symbol (another company) fails the share
-  test: unrelated returns rarely agree within 1%.
+  hand with its evidence as a YAML comment. A reused symbol (another company) is rejected by the
+  robust correlation, not by the share test: a correlated low-volatility peer can have 96% of
+  days within 1% (sd 0.8%, rho 0.8) but its correlation stays far below 0.99. Real same-sector
+  pairs (KO/PEP, XOM/CVX, JPM/BAC, ...) fail both legs; sibling share classes (FOXA/FOX 0.96-0.99)
+  fail, while GOOGL/GOOG (0.996) would pass: the same issuer, accepted on purpose.
 - **One validity rule.** Returns used as data come from `load_returns`, or from `daily_returns`
   output passed through `loaders.apply_return_validity` (source joins, jump flags, vendor
   splice dates). The tz-audit reaction test uses `load_returns`, so an invalid return counts as

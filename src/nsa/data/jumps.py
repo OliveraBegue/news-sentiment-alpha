@@ -333,9 +333,12 @@ def alias_evidence(
     - a Pearson correlation above ``min_corr`` on the days with ``|diff| <= outlier_diff``
       (``corr_robust``; ``n_outliers`` counts the days left out).
 
-    A reused symbol (another company) fails the share test: unrelated returns rarely agree
-    within 1%. The plain ``corr`` on all common days is kept for transparency. Returns a dict
-    with :data:`ALIAS_COLUMNS` keys except ``ticker``/``yahoo_symbol``/``note``.
+    A reused symbol (another company) is rejected by ``corr_robust``: a correlated
+    low-volatility peer can pass the share test (96% within 1% at sd 0.8%, rho 0.8) but never
+    reaches 0.99. A sibling share class of the same issuer (GOOGL/GOOG: 0.996) would pass;
+    that is the same economic entity, so it is accepted on purpose.
+    The plain ``corr`` on all common days is kept for transparency. Returns a dict with
+    :data:`ALIAS_COLUMNS` keys except ``ticker``/``yahoo_symbol``/``note``.
     """
     m = _compared(local, reference) if len(reference) else pd.DataFrame(columns=["date"])
     if exclude_dates:

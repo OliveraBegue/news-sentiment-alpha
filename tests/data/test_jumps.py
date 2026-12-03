@@ -483,6 +483,11 @@ def test_alias_accepted_only_with_high_correlation_and_enough_days():
     bad = alias_evidence(fnspid, reused)
     assert not bad["accepted"] and bad["corr"] < 0.5
     assert bad["share_within_1pct"] < 0.95 and bad["corr_robust"] < 0.5
+    # a correlated low-volatility peer passes the 1% share leg; corr_robust must reject it
+    base = rng.normal(0, 0.008, len(dates))
+    peer = 0.8 * base + np.sqrt(1 - 0.8**2) * rng.normal(0, 0.008, len(dates))
+    quiet = alias_evidence(_walk("ANTM", base, dates), _walk("ANTM", peer, dates))
+    assert not quiet["accepted"] and quiet["corr_robust"] < 0.99
     short = alias_evidence(fnspid.iloc[:40], same.iloc[:40])  # too few common days
     assert short["corr"] > 0.99 and not short["accepted"]
     none = alias_evidence(fnspid, same.iloc[0:0])
