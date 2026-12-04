@@ -24,7 +24,9 @@ También evalúa si esa señal sigue siendo rentable tras descontar los costes d
 News and prices come from FNSPID (CC BY-NC 4.0): Dong, Z., Fan, X., Peng, Z. (2024).
 *FNSPID: A Comprehensive Financial News Dataset in Time Series*. arXiv:2402.06698.
 Index membership comes from a point-in-time S&P 500 constituents file, and factors from the
-Fama-French data library. Data is never committed to this repository.
+Fama-French data library, and the Loughran-McDonald master dictionary (academic use) from
+Loughran, T. and McDonald, B. (2011). *When Is a Liability Not a Liability? Textual Analysis,
+Dictionaries, and 10-Ks*. Journal of Finance 66(1). Data is never committed to this repository.
 
 The [data audit](reports/data_audit.md) states how each source was checked and where it is
 weak: about 99% of news timestamps are date-only, the news source changes between the
@@ -39,7 +41,7 @@ steps in this order from the repository root (`nsa` is `uv run nsa`):
 
 ```
 uv sync
-uv run nsa data download          # pinned FNSPID, S&P 500 constituents, Fama-French
+uv run nsa data download          # pinned FNSPID, S&P 500 constituents, Fama-French, LM dictionary
 uv run nsa data manifest          # write results/raw_manifest.json from data/raw/MANIFEST.json
 uv run nsa data ingest-news
 uv run nsa data ingest-prices

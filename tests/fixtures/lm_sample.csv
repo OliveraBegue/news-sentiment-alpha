@@ -1,0 +1,10 @@
+Word,Seq_num,Word Count,Word Proportion,Average Proportion,Std Dev,Doc Count,Negative,Positive,Uncertainty,Litigious,Strong_Modal,Weak_Modal,Constraining,Complexity,Syllables,Source
+GOOD,1,100,1e-06,1e-06,1e-05,10,0,2009,0,0,0,0,0,0,1,12of12inf
+GAIN,2,100,1e-06,1e-06,1e-05,10,0,2009,0,0,0,0,0,0,1,12of12inf
+STRONG,3,100,1e-06,1e-06,1e-05,10,0,2009,0,0,0,0,0,0,1,12of12inf
+LOSS,4,100,1e-06,1e-06,1e-05,10,2009,0,0,0,0,0,0,0,1,12of12inf
+DECLINE,5,100,1e-06,1e-06,1e-05,10,2009,0,0,0,0,0,0,0,2,12of12inf
+WEAK,6,100,1e-06,1e-06,1e-05,10,2011,0,0,0,0,0,0,0,1,12of12inf
+BENEFIT,7,100,1e-06,1e-06,1e-05,10,0,-2020,0,0,0,0,0,0,3,12of12inf
+BREAKING,8,100,1e-06,1e-06,1e-05,10,-2020,0,0,0,0,0,0,0,2,12of12inf
+STOCK,9,100,1e-06,1e-06,1e-05,10,0,0,0,0,0,0,0,0,1,12of12inf

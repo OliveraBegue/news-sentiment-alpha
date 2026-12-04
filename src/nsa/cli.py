@@ -105,6 +105,7 @@ class Source(StrEnum):
     sp500 = "sp500"
     ff = "ff"
     sp500_names = "sp500-names"
+    lm = "lm"
 
 
 @data_app.command("download")
@@ -134,6 +135,8 @@ def data_download(
         paths += dl.download_ff(raw)
     if Source.sp500_names in chosen:
         paths += dl.download_sp500_names(raw, settings.sources.sp500_names_commits)
+    if Source.lm in chosen:
+        paths.append(dl.download_lm(raw, settings.text.lm_dictionary_sha256))
     for path in paths:
         entry = dl.manifest_entry(raw, path)
         typer.echo(f"{entry['file']}  {entry['bytes']} bytes  sha256={entry['sha256'][:12]}")

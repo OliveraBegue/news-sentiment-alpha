@@ -50,11 +50,14 @@ gate:
 
 text:
   finbert_repo: ProsusAI/finbert
-  # Pinned in Task 8 (HF commit) and Task 9 (LM dictionary sha256).
+  # finbert_revision: HF commit, pinned in Task 9.
   finbert_revision: null
   max_length: 64
   batch_size: 64
-  lm_dictionary_sha256: null
+  # sha256 of data/raw/lm/Loughran-McDonald_MasterDictionary_1993-2025.csv (Task 8; Google
+  # Drive file 1iq2RUf8qGFEAk1g8wQntP3habOnR3fXF, not versioned upstream). `nsa data download`
+  # refuses a file with another checksum.
+  lm_dictionary_sha256: e2d1328682bab7d2187684fb9f5420bb730401c9eefc00daf835edd203f4859d
   # Repeated-headline rule (Task 7; decision by Victor on 2026-12-03 from hand-sampled
   # development precision per n_tickers bucket, see docs/data_notes.md "Repeated headlines"):
   # keep a row if its headline sits on <= max_tickers canonical tickers in the session, or, when

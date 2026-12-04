@@ -135,7 +135,9 @@ def test_gate_defaults():
     assert s.text.max_length == 64
     assert s.text.batch_size == 64
     assert s.text.finbert_revision is None
-    assert s.text.lm_dictionary_sha256 is None
+    assert s.text.lm_dictionary_sha256 == (
+        "e2d1328682bab7d2187684fb9f5420bb730401c9eefc00daf835edd203f4859d"
+    )
     assert s.text.repeated_headline_max_tickers == 1
 
 
