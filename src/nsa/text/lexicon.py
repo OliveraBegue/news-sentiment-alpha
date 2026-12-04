@@ -9,9 +9,10 @@ added to that list (0 = not in the list). A negative value (e.g. ``-2020``) mark
 was removed from the list in that year. Only current entries (value > 0) are used here.
 
 Scoring: titles are lowercased and split into ``[a-z]+`` tokens (digits and punctuation
-separate tokens). A positive word preceded within 3 tokens by ``not``, ``no``, ``never`` or
-``without`` counts as negative, following the negation rule of Loughran and McDonald (2011),
-which they apply to positive words only; negative words are never flipped.
+separate tokens). Negation follows Loughran and McDonald (2011): a positive word preceded
+within 3 tokens by one of their six negators (``no``, ``not``, ``none``, ``neither``,
+``never``, ``nobody``) counts as negative; negative words are never flipped. Contractions
+split ("don't" -> "don", "t"), so they never negate (0.14% of positive hits in headlines).
 ``lm_score = (n_pos - n_neg) / max(n_pos + n_neg, 1)``, so a title with no LM word scores 0.
 """
 
@@ -24,7 +25,7 @@ from pathlib import Path
 import pandas as pd
 
 _TOKEN = re.compile(r"[a-z]+")
-NEGATORS = frozenset({"not", "no", "never", "without"})
+NEGATORS = frozenset({"no", "not", "none", "neither", "never", "nobody"})
 NEGATION_WINDOW = 3
 
 

@@ -69,10 +69,16 @@ def test_negation_flips_positive(lm):
     assert out.iloc[0]["lm_score"] == -1.0
 
 
-@pytest.mark.parametrize("negator", ["not", "no", "never", "without"])
+@pytest.mark.parametrize("negator", ["no", "not", "none", "neither", "never", "nobody"])
 def test_each_negator_flips(lm, negator):
     out = _score(lm, f"{negator} gain")
     assert (out.iloc[0]["n_pos"], out.iloc[0]["n_neg"]) == (0, 1)
+
+
+def test_without_is_not_a_negator(lm):
+    # Loughran-McDonald (2011) list six negators; "without" is not one of them.
+    out = _score(lm, "without gain")
+    assert (out.iloc[0]["n_pos"], out.iloc[0]["n_neg"]) == (1, 0)
 
 
 def test_negation_exactly_three_tokens_back_counts(lm):
