@@ -50,8 +50,9 @@ gate:
 
 text:
   finbert_repo: ProsusAI/finbert
-  # finbert_revision: HF commit, pinned in Task 9.
-  finbert_revision: null
+  # Hugging Face commit of ProsusAI/finbert (main on 2026-12-04; last modified 2026-10-12), used
+  # for every download and export (Task 9). ONNX models go to data/interim/models/ (not in git).
+  finbert_revision: 0bc2ac10dda6929bcb1f77ccc43c7ec5c424f031
   max_length: 64
   batch_size: 64
   # sha256 of data/raw/lm/Loughran-McDonald_MasterDictionary_1993-2025.csv (Task 8; Google

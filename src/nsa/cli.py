@@ -1016,3 +1016,94 @@ def text_repeated_headlines(
     out = write_artifact(table, settings.paths.results / name, settings)
     typer.echo(json.dumps(summary, indent=2, default=str))
     typer.echo(f"wrote {out}")
+
+
+@text_app.command("export-finbert")
+def text_export_finbert(
+    force: Annotated[bool, typer.Option("--force", help="Re-export even if present.")] = False,
+) -> None:
+    """Export FinBERT (text.finbert_repo at text.finbert_revision) to ONNX fp32 and int8.
+
+    Writes data/interim/models/finbert-<revision[:12]>-{fp32,int8}.onnx (ignored by git).
+    """
+    from nsa.config import load_settings
+    from nsa.text import finbert
+
+    settings = load_settings()
+    cfg = settings.text
+    if not cfg.finbert_revision:
+        raise typer.BadParameter("set text.finbert_revision in the config first")
+    fp32, int8 = finbert.onnx_paths(finbert.models_dir(settings), cfg.finbert_revision)
+    if force or not (fp32.exists() and int8.exists()):
+        finbert.export_onnx(
+            cfg.finbert_repo,
+            cfg.finbert_revision,
+            finbert.models_dir(settings),
+            max_length=cfg.max_length,
+        )
+    for path in (fp32, int8):
+        typer.echo(f"{path} ({path.stat().st_size / 2**20:.0f} MiB)")
+    typer.echo(f"labels: {finbert.model_metadata(int8)['labels']}")
+
+
+def _int_list(value: str, name: str) -> list[int]:
+    try:
+        out = [int(v) for v in value.split(",") if v.strip()]
+    except ValueError:
+        msg = f"{name} must be comma-separated integers, got {value!r}"
+        raise typer.BadParameter(msg) from None
+    if not out or min(out) < 1:
+        raise typer.BadParameter(f"{name} needs positive integers, got {value!r}")
+    return out
+
+
+@text_app.command("benchmark")
+def text_benchmark(
+    n: Annotated[int, typer.Option(help="Development headlines to score.")] = 10_000,
+    threads: Annotated[str, typer.Option(help="Comma-separated onnxruntime threads.")] = "4,8",
+    batch_sizes: Annotated[str, typer.Option(help="Comma-separated batch sizes.")] = "32,64,128",
+    seed: Annotated[int, typer.Option(help="Sampling seed.")] = 2026,
+    precision: Annotated[
+        str, typer.Option(help="Comma-separated ONNX models to time: int8, fp32.")
+    ] = "int8",
+) -> None:
+    """Time the ONNX FinBERT scorer on n development headlines (no prices or returns).
+
+    Every precision x threads x batch_size combination runs with and without length-sorted
+    batches. Writes results/finbert_benchmark.csv (titles/s per configuration).
+    """
+    import pandas as pd
+
+    from nsa.artifacts import write_artifact
+    from nsa.config import load_settings
+    from nsa.text import finbert
+
+    settings = load_settings()
+    cfg = settings.text
+    thread_list = _int_list(threads, "--threads")
+    batch_list = _int_list(batch_sizes, "--batch-sizes")
+    precisions = [p.strip() for p in precision.split(",") if p.strip()]
+    if not precisions or set(precisions) - {"int8", "fp32"}:
+        raise typer.BadParameter(f"--precision takes int8 and/or fp32, got {precision!r}")
+    titles = finbert.sample_dev_titles(settings, n, seed=seed)
+    int8 = finbert.ensure_onnx(settings)
+    models = {"int8": int8, "fp32": finbert.fp32_path(int8)}
+    tok = finbert.load_tokenizer(cfg.finbert_repo, cfg.finbert_revision)
+    rows = []
+    for prec in precisions:
+        for n_threads in thread_list:
+            for batch in batch_list:
+                for sort in (False, True):
+                    scorer = finbert.FinBertScorer(
+                        models[prec], tok, cfg.max_length, batch, n_threads, sort_by_length=sort
+                    )
+                    scorer.score(titles[:batch])  # warm-up
+                    row = {"precision": prec, **finbert.benchmark(scorer, titles)}
+                    rows.append(row)
+                    typer.echo(
+                        f"{prec} threads={n_threads} batch={batch} sort={sort}: "
+                        f"{row['titles_per_s']:.1f} titles/s"
+                    )
+    table = pd.DataFrame(rows).sort_values("titles_per_s", ascending=False)
+    out = write_artifact(table, settings.paths.results / "finbert_benchmark.csv", settings)
+    typer.echo(f"wrote {out}")
