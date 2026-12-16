@@ -319,6 +319,12 @@ def _fixture_results(tmp_path: Path) -> Path:
                 "n_tickers": 680,
                 "abn_sd_zero": {"finbert": 0, "lm": 658, "lm_headline": 704},
                 "share_abn_nan_dev": {"finbert": 0.018, "lm": 0.020, "lm_headline": 0.020},
+                "share_member_dev": {"finbert": 0.981, "lm": 0.981, "lm_headline": 0.981},
+            },
+            "foreign_segments": {
+                "rows_dropped": 1234,
+                "by_ticker": {"BHF": 1000, "CARR": 234},
+                "spans": [],
             },
         },
     )
@@ -442,6 +448,8 @@ def test_render_reports_key_numbers(tmp_path):
     assert "baseline older than 2 years" in md
     assert "last panel session 2015-02-27" in md  # derived from scoring_panel_coverage.csv
     assert "Largest year-over-year change per source" in md
+    assert "1,234 scope rows" in md and "BHF 1,000, CARR 234" in md  # foreign listing segments
+    assert "98.1% of development ticker-sessions" in md and "is_member" in md
 
 
 def test_render_requires_run_keys(tmp_path):

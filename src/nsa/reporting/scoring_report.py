@@ -550,6 +550,30 @@ def _fig_coverage(cov: pd.DataFrame, path: Path, partial: int | None) -> None:
         save_figure(fig, path)
 
 
+def _universe_lines(panel_rep: dict) -> list[str]:
+    """Bullets on ticker reuse (foreign listing segments) and the ``is_member`` flag."""
+    out = []
+    foreign = panel_rep.get("foreign_segments")
+    if foreign is not None:
+        per = ", ".join(f"{t} {_n(n)}" for t, n in sorted(foreign["by_ticker"].items()))
+        out.append(
+            f"- Ticker reuse: {_n(foreign['rows_dropped'])} scope rows (*all years*) fell inside a "
+            "foreign listing segment of the ticker's price file (an unrelated earlier company on "
+            f"the same symbol{': ' + per if per else ''}) and were dropped before the abn_score "
+            "baselines."
+        )
+    member = panel_rep["canonical"].get("share_member_dev")
+    if member is not None:
+        out.append(
+            f"- {_pct(member['lm'])} of development ticker-sessions are on a ticker that was an "
+            "S&P 500 member that session (`is_member`); the rest are FAANG names outside the "
+            "index or tickers outside their membership spell, including reused symbols (WTW "
+            "before 2022 is Weight Watchers). The panel keeps them; Plans 3 and 4 filter on "
+            "`is_member`."
+        )
+    return out
+
+
 def render_scoring_report(
     results_dir: Path,
     out_md: Path,
@@ -656,6 +680,7 @@ def render_scoring_report(
         f"- Scope rows (headline x ticker x session, *all years*): "
         f"{_n(panel_rep['scope_rows'])}; the panel drops {_n(canon['duplicates_dropped'])} "
         "duplicate rows (same headline, ticker and session; *all years*).",
+        *_universe_lines(panel_rep),
         "- Repeated-headline rule (Víctor, 2026-12-03): keep a row when its headline sits on one "
         "canonical ticker in the session, or on 2-3 tickers and the title names the attached "
         "company. Development rows removed, joint counting over both sources:",
