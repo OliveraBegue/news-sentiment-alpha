@@ -29,6 +29,7 @@ import pandas as pd
 if TYPE_CHECKING:
     from nsa.config import Settings
     from nsa.data.universe import TickerMap
+    from nsa.validation.holdout import HoldoutGuard
 
 METHODS = ("lm", "lm_headline", "finbert")
 ROW_KEYS = ["headline_hash", "ticker", "session"]
@@ -120,13 +121,17 @@ def daily_panel(
     ``scores`` (``headline_hash, method, score``) into the panel.
 
     ``by_source`` keeps sources apart (a ``source_file`` first column; abn_score per source).
-    Returns the panel and stats: ``rows_in, duplicates_dropped, missing_scores`` (deduplicated
-    rows whose hash has no score in any method), ``n_rows`` and ``abn_sd_zero`` per method.
+    Returns the panel and stats: ``rows_in, duplicates_dropped``, ``missing_scores`` per method
+    (deduplicated rows whose hash has no score in that method, so a hash scored by one method
+    only shows up), ``n_rows`` and ``abn_sd_zero`` per method.
     """
     keys = (["source_file"] if by_source else []) + ROW_KEYS
     deduped, n_dup = dedupe_rows(rows, keys)
     scored = deduped[keys].merge(scores[["headline_hash", "method", "score"]], on="headline_hash")
-    missing = int((~deduped["headline_hash"].isin(set(scores["headline_hash"]))).sum())
+    missing = {
+        str(m): int((~deduped["headline_hash"].isin(set(g))).sum())
+        for m, g in scores.groupby("method", sort=True)["headline_hash"]
+    }
     group = (["source_file"] if by_source else []) + ["ticker", "session", "method"]
     s = scored["score"].astype("float64")
     scored = scored.assign(score=s, _pos=(s > 0).astype("int64"), _neg=(s < 0).astype("int64"))
@@ -193,10 +198,12 @@ def shift_nasdaq_dateonly(
     return out, int(mask.sum())
 
 
-def summary_table(panel: pd.DataFrame) -> pd.DataFrame:
-    """Per method and session year: ticker-sessions, mean headlines per ticker-session, share
-    of NaN ``abn_score``, mean and sd of ``mean_score``. No return figures."""
-    frame = panel.assign(year=panel["session"].dt.year)
+def summary_table(panel: pd.DataFrame, guard: HoldoutGuard) -> pd.DataFrame:
+    """Per method and session year, development sessions only (``guard.truncate`` on
+    ``session``): ticker-sessions, mean headlines per ticker-session, share of NaN
+    ``abn_score``, mean and sd of ``mean_score``. No return figures."""
+    dev = guard.truncate(panel, "session")
+    frame = dev.assign(year=dev["session"].dt.year)
     out = (
         frame.groupby(["method", "year"])
         .agg(
@@ -270,7 +277,9 @@ def build_sentiment(
     from nsa.data import loaders
     from nsa.data.coverage import panel_sessions
     from nsa.text import scoring
+    from nsa.validation.holdout import guard_from_settings
 
+    guard = guard_from_settings(settings)
     t0 = time.perf_counter()
     keyed, universe = scoring.load_scope_keyed(settings)
     log(f"keyed rows {len(keyed):,}, universe {len(universe):,} ({time.perf_counter() - t0:.0f} s)")
@@ -308,12 +317,15 @@ def build_sentiment(
         return report
     panel, stats = daily_panel(rows, scores)
     report["canonical"] = stats
-    report["canonical"]["share_abn_nan"] = {
-        m: float(g.isna().mean()) for m, g in panel.groupby("method")["abn_score"]
+    # Shares describe development sessions only: no holdout-year statistics in results/.
+    dev = guard.truncate(panel, "session")
+    report["canonical"]["share_abn_nan_dev"] = {
+        m: float(g.isna().mean()) for m, g in dev.groupby("method")["abn_score"]
     }
-    report["canonical"]["share_polarity_nan"] = {
-        m: float(g.isna().mean()) for m, g in panel.groupby("method")["polarity_tfg"]
+    report["canonical"]["share_polarity_nan_dev"] = {
+        m: float(g.isna().mean()) for m, g in dev.groupby("method")["polarity_tfg"]
     }
+    del dev
     report["canonical"]["n_tickers"] = int(panel["ticker"].nunique())
     report["canonical"]["sessions"] = [
         str(panel["session"].min().date()),
@@ -322,7 +334,7 @@ def build_sentiment(
     processed.mkdir(parents=True, exist_ok=True)
     write_artifact(panel, loaders.sentiment_path(settings, "daily"), settings)
     log(f"canonical panel {len(panel):,} rows ({time.perf_counter() - t0:.0f} s)")
-    summary = summary_table(panel)
+    summary = summary_table(panel, guard)
     write_artifact(summary, settings.paths.results / "sentiment_panel_summary.csv", settings)
     del panel
     by_src, src_stats = daily_panel(rows, scores, by_source=True)

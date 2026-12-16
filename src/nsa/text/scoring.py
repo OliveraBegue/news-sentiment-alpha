@@ -345,8 +345,10 @@ def _run_lock(directory: Path) -> Iterator[None]:
             "(a killed run leaves its lock behind), delete the lock file and retry."
         ) from None
     try:
-        os.write(fd, str(os.getpid()).encode())
-        os.close(fd)
+        try:
+            os.write(fd, str(os.getpid()).encode())
+        finally:
+            os.close(fd)
         yield
     finally:
         lock.unlink(missing_ok=True)

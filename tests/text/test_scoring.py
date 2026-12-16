@@ -310,6 +310,25 @@ def test_run_lock_refuses_concurrent_run(settings):
     assert [p.name for p in directory.iterdir()] == [".lock"]  # the other run's lock is kept
 
 
+def test_run_lock_closes_fd_and_removes_lock_when_write_fails(tmp_path, monkeypatch):
+    closed: list[int] = []
+    real_close = os.close
+
+    def boom(fd, data):
+        raise OSError("disk full")
+
+    def spy_close(fd):
+        closed.append(fd)
+        real_close(fd)
+
+    monkeypatch.setattr(scoring.os, "write", boom)
+    monkeypatch.setattr(scoring.os, "close", spy_close)
+    with pytest.raises(OSError, match="disk full"), scoring._run_lock(tmp_path):
+        pass
+    assert len(closed) == 1
+    assert not (tmp_path / ".lock").exists()
+
+
 def test_run_lock_released_after_success_and_failure(settings):
     cands = _candidates(TITLES)
     directory = scoring.cache_dir(settings, "lm")

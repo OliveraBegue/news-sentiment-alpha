@@ -15,6 +15,7 @@ from nsa.data.calendar import trading_sessions
 from nsa.data.universe import TickerMap
 from nsa.features import sentiment
 from nsa.text.repeats import key_news
+from nsa.validation.holdout import HoldoutGuard
 
 ALL_EXT = "All_external.csv"
 NASDAQ = "nasdaq_exteral_data.csv"
@@ -170,7 +171,7 @@ def test_panel_aggregates_and_counts_duplicates_once():
     scores = _scores({"h1": 0.5, "h2": -1.0, "h3": 0.0, "h4": 1.0})
     panel, stats = sentiment.daily_panel(rows, scores)
     assert stats["duplicates_dropped"] == 2
-    assert stats["missing_scores"] == 0
+    assert stats["missing_scores"] == {"lm": 0}
     row = panel.set_index("ticker").loc["AAA"]
     assert row["n_headlines"] == 4
     assert row["sum_score"] == pytest.approx(0.5)
@@ -186,8 +187,17 @@ def test_panel_long_by_method_and_missing_scores():
     scores = pd.concat([_scores({"h1": 1.0}), _scores({"h1": -0.3}, "finbert")])
     panel, stats = sentiment.daily_panel(rows, scores)
     assert sorted(panel["method"]) == ["finbert", "lm"]
-    assert stats["missing_scores"] == 1  # hx has no score in either method
+    assert stats["missing_scores"] == {"finbert": 1, "lm": 1}  # hx has no score at all
     assert (panel["n_headlines"] == 1).all()
+
+
+def test_missing_scores_counted_per_method():
+    rows = _rows([("h1", "AAA", "2015-03-02", ALL_EXT), ("h2", "AAA", "2015-03-02", ALL_EXT)])
+    # h2 has an LM score but no FinBERT score: visible in the finbert count only.
+    scores = pd.concat([_scores({"h1": 1.0, "h2": 0.0}), _scores({"h1": -0.3}, "finbert")])
+    panel, stats = sentiment.daily_panel(rows, scores)
+    assert stats["missing_scores"] == {"finbert": 1, "lm": 0}
+    assert panel.set_index("method")["n_headlines"].to_dict() == {"finbert": 1, "lm": 2}
 
 
 def test_by_source_panel_keeps_sources_apart():
@@ -254,13 +264,17 @@ def test_shift_nasdaq_dateonly(tmap):
     assert shifted["ts_source"].equals(keyed["ts_source"])
 
 
-def test_summary_has_no_return_columns():
+def _guard(tmp_path, start: date) -> HoldoutGuard:
+    return HoldoutGuard(start, tmp_path / "holdout_log.json")
+
+
+def test_summary_has_no_return_columns(tmp_path):
     rows = _rows(
         [("h1", "AAA", "2015-03-02", ALL_EXT), ("h2", "AAA", "2016-03-02", ALL_EXT)]
         + [("h3", "BBB", "2016-03-02", ALL_EXT)]
     )
     panel, _ = sentiment.daily_panel(rows, _scores({"h1": 1.0, "h2": -1.0, "h3": 0.5}))
-    summary = sentiment.summary_table(panel)
+    summary = sentiment.summary_table(panel, _guard(tmp_path, date(2022, 1, 1)))
     assert list(summary.columns) == [
         "method",
         "year",
@@ -273,6 +287,46 @@ def test_summary_has_no_return_columns():
     assert not any("ret" in c for c in summary.columns)
     y2016 = summary.set_index("year").loc[2016]
     assert y2016["n_ticker_sessions"] == 2 and y2016["share_abn_nan"] == 1.0
+
+
+def test_summary_covers_development_sessions_only(tmp_path):
+    rows = _rows(
+        [("h1", "AAA", "2015-03-02", ALL_EXT), ("h2", "AAA", "2016-03-02", ALL_EXT)]
+        + [("h3", "AAA", "2016-12-30", ALL_EXT)]
+    )
+    panel, _ = sentiment.daily_panel(rows, _scores({"h1": 1.0, "h2": -1.0, "h3": 0.5}))
+    summary = sentiment.summary_table(panel, _guard(tmp_path, date(2016, 1, 1)))
+    assert summary["year"].tolist() == [2015]
+    assert summary["n_ticker_sessions"].tolist() == [1]
+
+
+def test_build_sentiment_reads_no_prices_or_returns(tmp_path, monkeypatch):
+    from nsa.data import loaders
+    from nsa.text import scoring
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("build_sentiment must not read prices or returns")
+
+    for name in ("load_prices", "load_returns", "segment_table"):
+        monkeypatch.setattr(loaders, name, forbidden)
+    base = load_settings()
+    paths = base.paths.model_copy(
+        update={
+            "root": tmp_path,
+            "processed": tmp_path / "data" / "processed",
+            "results": tmp_path / "results",
+        }
+    )
+    settings_ = base.model_copy(update={"paths": paths})
+    rows = _rows([("h1", "AAA", "2015-03-02", ALL_EXT), ("h2", "AAA", "2022-03-02", NASDAQ)])
+    monkeypatch.setattr(scoring, "load_scope_keyed", lambda s: (rows, pd.DataFrame()))
+    monkeypatch.setattr(scoring, "scope_rows", lambda s, keyed, universe, **kw: rows)
+    monkeypatch.setattr(sentiment, "score_table", lambda s: _scores({"h1": 1.0, "h2": -1.0}))
+    report = sentiment.build_sentiment(settings_, variant_counts=False, log=lambda m: None)
+    assert report["canonical"]["n_rows"] == {"lm": 2}
+    assert report["canonical"]["missing_scores"] == {"lm": 0}
+    summary = pd.read_csv(tmp_path / "results" / "sentiment_panel_summary.csv")
+    assert summary["year"].tolist() == [2015]  # the 2022 (holdout) session is left out
 
 
 def test_extra_hashes_for_variant():
