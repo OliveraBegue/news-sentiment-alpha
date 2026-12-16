@@ -952,6 +952,47 @@ def report_data_audit(
     typer.echo(f"wrote {out_md}")
 
 
+@report_app.command("scoring")
+def report_scoring(
+    skip_collect: Annotated[
+        bool,
+        typer.Option(help="Reuse the scoring summaries already in results/ (no cache reads)."),
+    ] = False,
+) -> None:
+    """Write reports/scoring_audit.md and its figures (development sessions only, no returns).
+
+    Without --skip-collect, first summarises the score cache and the development part of the
+    sentiment panel into results/scoring_*.csv and results/finbert_parity.json.
+    """
+    import sys
+
+    from nsa.artifacts import _git_commit
+    from nsa.config import config_hash, load_settings
+    from nsa.reporting.scoring_report import collect_scoring_inputs, render_scoring_report
+
+    settings = load_settings()
+    paths = settings.paths
+
+    def log(msg: str) -> None:
+        typer.echo(msg)
+        sys.stdout.flush()
+
+    if not skip_collect:
+        for p in collect_scoring_inputs(settings, log=log):
+            log(f"wrote {p}")
+    out_md = paths.reports / "scoring_audit.md"
+    render_scoring_report(
+        paths.results,
+        out_md,
+        paths.reports / "figures" / "scoring",
+        holdout_start=settings.dates.holdout_start,
+        vendor_splice_dates=tuple(settings.prices.vendor_splice_dates),
+        git_commit=_git_commit(paths.root),
+        config_hash=config_hash(settings),
+    )
+    typer.echo(f"wrote {out_md}")
+
+
 @text_app.command("repeated-headlines")
 def text_repeated_headlines(
     max_tickers: Annotated[
