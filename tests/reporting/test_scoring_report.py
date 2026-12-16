@@ -35,6 +35,19 @@ def test_spearman_is_rank_correlation():
     assert np.isnan(sr.spearman(x[:2], x[:2]))  # too few
 
 
+def test_spearman_ceiling_of_a_tied_variable():
+    # 13% negative, 77% zero, 10% positive (n = 100).
+    x = pd.Series([-1.0] * 13 + [0.0] * 77 + [1.0] * 10)
+    mid = x.rank().to_numpy()
+    expected = float(np.std(mid) / np.std(np.arange(1, 101)))
+    assert sr.spearman_ceiling(x) == pytest.approx(expected)
+    assert 0.70 < sr.spearman_ceiling(x) < 0.76
+    # Attained by a continuous score that orders like x (ties broken arbitrarily).
+    y = x + np.linspace(0, 1e-6, 100)
+    assert sr.spearman(x, y) == pytest.approx(sr.spearman_ceiling(x))
+    assert sr.spearman_ceiling(pd.Series(np.arange(10.0))) == pytest.approx(1.0)
+
+
 def test_finbert_label_is_argmax():
     got = sr.finbert_label(
         pd.Series([0.8, 0.1, 0.2]), pd.Series([0.1, 0.7, 0.2]), pd.Series([0.1, 0.2, 0.6])
@@ -129,7 +142,12 @@ def test_agreement_table_headline_and_panel(tmp_path):
     by_src = pd.concat([panel.assign(source_file=ALL_EXT), panel.assign(source_file=NASDAQ)])
     agree = sr.agreement_table(frame, panel, by_src)
     assert set(agree["level"]) == {"headline", "panel"}
-    assert set(agree["pair"]) == {"lm_vs_finbert", "lm_vs_lm_headline", "lm_headline_vs_finbert"}
+    assert set(agree["pair"]) == {
+        "lm_vs_finbert",
+        "lm_vs_lm_headline",
+        "lm_headline_vs_finbert",
+        "lm_vs_finbert_lm_nonzero",
+    }
     row = agree[
         (agree["level"] == "panel")
         & (agree["pair"] == "lm_vs_lm_headline")
@@ -139,6 +157,22 @@ def test_agreement_table_headline_and_panel(tmp_path):
     assert row["spearman"].item() == pytest.approx(1.0)
     assert row["n"].item() == 80
     assert not agree["period"].isin(["2022", "2023"]).any()
+    assert "ceiling" in agree.columns
+    head = agree[
+        (agree["level"] == "headline")
+        & (agree["pair"] == "lm_vs_finbert")
+        & (agree["source"] == sr.ALL)
+        & (agree["period"] == sr.DEV)
+    ].iloc[0]
+    assert head["ceiling"] == pytest.approx(
+        sr.spearman_ceiling(frame.drop_duplicates("headline_hash")["lm"])
+    )
+    nz = agree[
+        (agree["pair"] == "lm_vs_finbert_lm_nonzero")
+        & (agree["source"] == sr.ALL)
+        & (agree["period"] == sr.DEV)
+    ].iloc[0]
+    assert nz["level"] == "headline" and nz["n"] == 2  # a (+1) and c (-1)
 
 
 def test_coverage_table(tmp_path):
@@ -148,12 +182,14 @@ def test_coverage_table(tmp_path):
     pooled = cov[cov["source"] == sr.ALL].iloc[0]
     assert pooled["year"] == 2015 and pooled["n_ticker_sessions"] == 80
     assert pooled["mean_headlines"] == pytest.approx(2.0)
+    assert pooled["last_session"] == "2015-02-27"
 
 
 def test_abn_summary_per_method():
     panel = pd.DataFrame(
         {
             "session": pd.to_datetime(["2015-01-05"] * 4 + ["2015-01-06"] * 2),
+            "ticker": ["A", "B", "C", "D", "A", "B"],
             "method": ["lm", "lm", "lm", "lm", "finbert", "finbert"],
             "abn_score": [np.nan, 1.0, -8.0, 0.5, 2.0, np.nan],
         }
@@ -164,6 +200,24 @@ def test_abn_summary_per_method():
     assert out.loc["lm", "max_abs"] == pytest.approx(8.0)
     assert out.loc["lm", "share_abs_gt_5"] == pytest.approx(1 / 3)  # of valid rows
     assert out.loc["finbert", "share_nan"] == pytest.approx(0.5)
+
+
+def test_abn_summary_window_age():
+    sessions = [*pd.bdate_range("2015-01-05", periods=12), pd.Timestamp("2017-06-01")]
+    panel = pd.DataFrame(
+        {
+            "session": sessions,
+            "ticker": "A",
+            "method": "lm",
+            "abn_score": [np.nan] * 10 + [0.5, -0.5, 1.0],
+        }
+    )
+    out = sr.abn_summary(panel).set_index("method").loc["lm"]
+    assert out["n_valid"] == 3
+    # The 2017 row: its oldest baseline session (2015-01-05) is > 730 days back, after a
+    # gap of more than a year without news.
+    assert out["n_baseline_gt_2y"] == 1
+    assert out["n_after_gap_gt_1y"] == 1
 
 
 # --------------------------------------------------------------------------------------------
@@ -194,6 +248,7 @@ def _fixture_results(tmp_path: Path) -> Path:
     _write_csv(res / "scoring_distribution.csv", sr.distribution_table(frame))
     _write_csv(res / "scoring_panel_coverage.csv", sr.coverage_table(panel, by_src))
     abn = panel.assign(abn_score=np.linspace(-9, 71, len(panel)))
+    abn.loc[abn.index[-1], "session"] = pd.Timestamp("2018-01-02")  # one aged baseline
     _write_csv(res / "scoring_abn_summary.csv", sr.abn_summary(abn))
     _write_json(res / "finbert_parity.json", sr.PARITY_RECORD)
     fp_lm = {
@@ -381,7 +436,69 @@ def test_render_reports_key_numbers(tmp_path):
     for text in ("703,208", "600,348", "779,754", "146,158", "203", "2.4e-06", "0.892"):
         assert text in md
     assert "max |abn_score| 71.0" in md  # from scoring_abn_summary.csv (development)
+    assert "ceiling" in md.lower()
+    assert "LM is non-zero" in md
+    assert "composition" in md
+    assert "baseline older than 2 years" in md
+    assert "last panel session 2015-02-27" in md  # derived from scoring_panel_coverage.csv
     assert "Largest year-over-year change per source" in md
+
+
+def test_render_requires_run_keys(tmp_path):
+    res = _fixture_results(tmp_path)
+    path = res / "scoring_report.json"
+    rep = json.loads(path.read_text(encoding="utf-8"))
+    del rep["methods"]["finbert"]["threads"]
+    path.write_text(json.dumps(rep), encoding="utf-8")
+    with pytest.raises(KeyError, match="threads"):
+        sr.render_scoring_report(res, tmp_path / "out.md", tmp_path / "figs")
+
+
+def test_collect_scoring_inputs_reads_no_prices(tmp_path, monkeypatch):
+    import nsa.config
+    from nsa.data import loaders
+    from nsa.text import scoring
+
+    def forbidden(*a, **k):
+        raise AssertionError("collect_scoring_inputs must not read prices or returns")
+
+    for name in ("load_prices", "load_returns", "segment_table"):
+        monkeypatch.setattr(loaders, name, forbidden)
+    base = nsa.config.load_settings()
+    paths = base.paths.model_copy(update={"root": tmp_path, "results": tmp_path / "results"})
+    s = base.model_copy(update={"paths": paths})
+    panel = _panel(tmp_path).assign(n_headlines=1, abn_score=0.5)
+    panel = pd.concat([panel, panel.head(3).assign(session=pd.Timestamp("2022-03-01"))])
+    by_src = panel.assign(source_file=ALL_EXT)
+
+    def fake_sentiment(settings, guard, *, variant="daily", truncate=False):
+        assert truncate, "the collector must read the development panel only"
+        df = by_src if variant == "by_source" else panel
+        return guard.truncate(df, "session")
+
+    monkeypatch.setattr(scoring, "load_scope_keyed", lambda settings: (_rows(), set()))
+    monkeypatch.setattr(scoring, "scope_rows", lambda settings, keyed, universe, **k: keyed)
+    lm, fb = _lm(), _fb()
+    monkeypatch.setattr(
+        scoring, "load_scores", lambda settings, method, columns=None: lm if method == "lm" else fb
+    )
+    monkeypatch.setattr(loaders, "load_sentiment", fake_sentiment)
+    written = sr.collect_scoring_inputs(s, log=lambda m: None)
+    names = sorted(p.name for p in written)
+    assert names == sorted(
+        [
+            "scoring_agreement.csv",
+            "scoring_sign_matrix.csv",
+            "scoring_distribution.csv",
+            "scoring_panel_coverage.csv",
+            "scoring_abn_summary.csv",
+            "finbert_parity.json",
+        ]
+    )
+    dist = pd.read_csv(tmp_path / "results" / "scoring_distribution.csv")
+    assert dist["year"].max() == 2016  # the 2022 headline is dropped
+    cov = pd.read_csv(tmp_path / "results" / "scoring_panel_coverage.csv")
+    assert cov["year"].max() == 2015  # the 2022 panel rows are dropped
 
 
 @pytest.mark.parametrize("artifact", sr.REQUIRED_ARTIFACTS)

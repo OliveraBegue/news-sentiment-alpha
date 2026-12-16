@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
+from nsa.features.sentiment import WINDOW
 from nsa.reporting.style import REFERENCE, SERIES, save_figure, style_context
 
 if TYPE_CHECKING:
@@ -136,6 +137,16 @@ def spearman(x: pd.Series, y: pd.Series) -> float:
     return float(np.corrcoef(x.rank().to_numpy(), y.rank().to_numpy())[0, 1])
 
 
+def spearman_ceiling(x: pd.Series) -> float:
+    """Highest Spearman correlation that ``x`` (with its ties, average ranks) can reach against
+    any score without ties: ``sd(mid-ranks of x) / sd(1..n)``. It is attained by a score that
+    orders like ``x`` and breaks its ties arbitrarily. NaN for n < 2."""
+    r = pd.Series(np.asarray(x, dtype="float64")).dropna().rank().to_numpy()
+    if len(r) < 2:
+        return float("nan")
+    return float(np.std(r) / np.std(np.arange(1, len(r) + 1)))
+
+
 def finbert_label(p_pos: pd.Series, p_neg: pd.Series, p_neu: pd.Series) -> pd.Series:
     """Argmax label of the three FinBERT probabilities."""
     probs = np.column_stack([np.asarray(p, dtype="float64") for p in (p_pos, p_neg, p_neu)])
@@ -207,27 +218,39 @@ def _panel_units(panel: pd.DataFrame | None, by_source: pd.DataFrame | None):
 def agreement_table(
     frame: pd.DataFrame, panel: pd.DataFrame | None, by_source: pd.DataFrame | None
 ) -> pd.DataFrame:
-    """Spearman correlation per method pair, level (headline / panel), source and period."""
+    """Spearman correlation per method pair, level (headline / panel), source and period.
+
+    ``ceiling`` is the highest Spearman the two tie structures allow (the smaller of the two
+    :func:`spearman_ceiling`). Headline level also has ``lm_vs_finbert_lm_nonzero``: the
+    headlines whose LM score is not zero."""
     recs = []
     for level, units in (
         ("headline", _headline_units(frame)),
         ("panel", _panel_units(panel, by_source)),
     ):
         for source, period, g in units:
-            for a, b in PAIRS:
-                if a not in g or b not in g:
-                    continue
-                recs.append(
-                    {
-                        "level": level,
-                        "pair": f"{a}_vs_{b}",
-                        "source": source,
-                        "period": period,
-                        "n": int((g[a].notna() & g[b].notna()).sum()),
-                        "spearman": spearman(g[a], g[b]),
-                    }
-                )
-    return pd.DataFrame(recs, columns=["level", "pair", "source", "period", "n", "spearman"])
+            subsets = [(PAIRS, "", g)]
+            if level == "headline":
+                subsets.append(((("lm", "finbert"),), "_lm_nonzero", g[g["lm"] != 0]))
+            for pairs, suffix, sub in subsets:
+                for a, b in pairs:
+                    if a not in sub or b not in sub:
+                        continue
+                    both = sub[[a, b]].dropna()
+                    recs.append(
+                        {
+                            "level": level,
+                            "pair": f"{a}_vs_{b}{suffix}",
+                            "source": source,
+                            "period": period,
+                            "n": len(both),
+                            "spearman": spearman(both[a], both[b]),
+                            "ceiling": min(spearman_ceiling(both[a]), spearman_ceiling(both[b])),
+                        }
+                    )
+    return pd.DataFrame(
+        recs, columns=["level", "pair", "source", "period", "n", "spearman", "ceiling"]
+    )
 
 
 def sign_matrix(frame: pd.DataFrame, panel: pd.DataFrame | None) -> pd.DataFrame:
@@ -274,8 +297,8 @@ def distribution_table(frame: pd.DataFrame) -> pd.DataFrame:
 
 
 def coverage_table(panel: pd.DataFrame, by_source: pd.DataFrame) -> pd.DataFrame:
-    """Ticker-sessions, tickers and mean headlines per ticker-session, per source and year
-    (one method's rows: the counts are the same for every method)."""
+    """Ticker-sessions, tickers, mean headlines per ticker-session and the last session, per
+    source and year (one method's rows: the counts are the same for every method)."""
     recs = []
     for source, df in ((ALL, panel), *by_source.groupby("source_file")):
         one = df[df["method"] == df["method"].iloc[0]]
@@ -287,17 +310,26 @@ def coverage_table(panel: pd.DataFrame, by_source: pd.DataFrame) -> pd.DataFrame
                     "n_ticker_sessions": len(g),
                     "n_tickers": int(g["ticker"].nunique()),
                     "mean_headlines": float(g["n_headlines"].mean()),
+                    "last_session": str(g["session"].max().date()),
                 }
             )
     return pd.DataFrame(recs)
 
 
-def abn_summary(panel: pd.DataFrame) -> pd.DataFrame:
-    """Per method: rows, share of NaN abn_score, and the tails of the valid ones (max, p99 and
-    share above 5 of ``|abn_score|``)."""
+def abn_summary(panel: pd.DataFrame, *, window: int = WINDOW) -> pd.DataFrame:
+    """Per method: rows, share of NaN abn_score, the tails of the valid ones (max, p99 and
+    share above 5 of ``|abn_score|``), and the window age of the valid ones: how many have a
+    baseline whose oldest session (the ``window``-th earlier news session of the ticker, or its
+    first one) is more than 730 days back, and how many follow a gap of more than 365 days
+    since the ticker's previous news session. Needs ``session, ticker, method, abn_score``."""
     recs = []
     for method, g in panel.groupby("method"):
+        g = g.sort_values(["ticker", "session"], kind="stable")
+        by_t = g.groupby("ticker", sort=False)["session"]
+        oldest = by_t.shift(window).fillna(by_t.transform("min"))
+        prev = by_t.shift(1)
         a = g["abn_score"].astype("float64")
+        valid = a.notna()
         v = a.dropna().abs()
         recs.append(
             {
@@ -307,6 +339,9 @@ def abn_summary(panel: pd.DataFrame) -> pd.DataFrame:
                 "max_abs": float(v.max()) if len(v) else float("nan"),
                 "p99_abs": float(v.quantile(0.99)) if len(v) else float("nan"),
                 "share_abs_gt_5": float((v > 5).mean()) if len(v) else float("nan"),
+                "n_valid": int(valid.sum()),
+                "n_baseline_gt_2y": int((valid & ((g["session"] - oldest).dt.days > 730)).sum()),
+                "n_after_gap_gt_1y": int((valid & ((g["session"] - prev).dt.days > 365)).sum()),
             }
         )
     return pd.DataFrame(recs)
@@ -408,7 +443,23 @@ def flag_jumps(
     return out
 
 
-def _fig_agreement(agree: pd.DataFrame, path: Path) -> None:
+def _mark_partial(ax, g: pd.DataFrame, col: str, partial: int | None, color: str) -> None:
+    """Hollow marker and a note on the partial-year point of All_external."""
+    if partial is None or partial not in set(g["year"]):
+        return
+    y = float(g.loc[g["year"] == partial, col].iloc[0])
+    ax.plot([partial], [y], marker="o", ms=9, mfc="white", mec=color, ls="none", zorder=3)
+    ax.annotate(
+        "partial year",
+        (partial, y),
+        textcoords="offset points",
+        xytext=(4, 6),
+        fontsize=7,
+        color=color,
+    )
+
+
+def _fig_agreement(agree: pd.DataFrame, path: Path, partial: int | None) -> None:
     import matplotlib.pyplot as plt
 
     sub = agree[(agree["pair"] == "lm_vs_finbert") & (agree["period"] != DEV)].copy()
@@ -425,37 +476,45 @@ def _fig_agreement(agree: pd.DataFrame, path: Path) -> None:
                     color=SERIES[i],
                     label=f"headline, {_label(source)}",
                 )
+                if source == ALL_EXT:
+                    _mark_partial(ax, g, "spearman", partial, SERIES[i])
         g = sub[(sub["level"] == "panel") & (sub["source"] == ALL)].sort_values("year")
         if not g.empty:
             ax.plot(
                 g["year"], g["spearman"], ls="--", color=REFERENCE, label="ticker-session, pooled"
             )
         ax.set_ylim(0, 1)
+        ax.set_xlabel("session year")
         ax.set_ylabel("Spearman, LM vs FinBERT")
         ax.set_title("LM and FinBERT agreement by year (development sessions)")
         ax.legend(loc="lower left", fontsize=8)
         save_figure(fig, path)
 
 
-def _fig_distribution(dist: pd.DataFrame, path: Path) -> None:
+def _fig_distribution(dist: pd.DataFrame, path: Path, partial: int | None) -> None:
     import matplotlib.pyplot as plt
 
     panels = [
-        ("lm_mean", "LM mean score"),
-        ("lm_share_zero", "LM share of zero scores"),
-        ("finbert_mean", "FinBERT mean score (p_pos - p_neg)"),
-        ("finbert_share_neutral", "FinBERT share labelled neutral"),
+        ("lm_mean", "LM mean score", "mean lm_score"),
+        ("lm_share_zero", "LM share of zero scores", "share of headlines"),
+        ("finbert_mean", "FinBERT mean score (p_pos - p_neg)", "mean p_pos - p_neg"),
+        ("finbert_share_neutral", "FinBERT share labelled neutral", "share of headlines"),
     ]
     with style_context():
         fig, axes = plt.subplots(2, 2, figsize=(10, 6.4), sharex=True)
-        for ax, (col, title) in zip(axes.ravel(), panels, strict=True):
+        for ax, (col, title, ylabel) in zip(axes.ravel(), panels, strict=True):
             for i, source in enumerate((ALL, ALL_EXT, NASDAQ)):
                 g = dist[dist["source"] == source].sort_values("year")
                 if not g.empty:
                     ax.plot(
                         g["year"], g[col], marker="o", ms=3, color=SERIES[i], label=_label(source)
                     )
+                    if source == ALL_EXT:
+                        _mark_partial(ax, g, col, partial, SERIES[i])
             ax.set_title(title, fontsize=10)
+            ax.set_ylabel(ylabel)
+        for ax in axes[1]:
+            ax.set_xlabel("session year")
         axes[0, 0].legend(fontsize=8)
         fig.suptitle(
             "Headline score distribution by year and source (development)",
@@ -467,7 +526,7 @@ def _fig_distribution(dist: pd.DataFrame, path: Path) -> None:
         save_figure(fig, path)
 
 
-def _fig_coverage(cov: pd.DataFrame, path: Path) -> None:
+def _fig_coverage(cov: pd.DataFrame, path: Path, partial: int | None) -> None:
     import matplotlib.pyplot as plt
 
     with style_context():
@@ -482,6 +541,9 @@ def _fig_coverage(cov: pd.DataFrame, path: Path) -> None:
                     color=SERIES[i],
                     label=_label(source),
                 )
+                if source == ALL_EXT:
+                    _mark_partial(ax, g, "n_ticker_sessions", partial, SERIES[i])
+        ax.set_xlabel("session year")
         ax.set_ylabel("ticker-sessions with news")
         ax.set_title("Sentiment panel coverage by year (development sessions)")
         ax.legend(fontsize=8)
@@ -531,10 +593,16 @@ def render_scoring_report(
     mismatch = pd.read_csv(res / "jump_reference_mismatch.csv")
     jump_missing = pd.read_csv(res / "jump_check_missing.csv")
 
+    # All_external's end, from the by-source panel coverage (not hardcoded).
+    ae_end = pd.Timestamp(cov.loc[cov["source"] == ALL_EXT, "last_session"].max())
+    ae_last_year = int(ae_end.year)
+    partial = ae_last_year if ae_end < pd.Timestamp(ae_last_year, 12, 15) else None
+    ae_note = f"All_external ends mid-{ae_last_year} (last panel session {ae_end.date()})"
+
     fig_dir = Path(fig_dir)
-    _fig_agreement(agree, fig_dir / FIG_NAMES["agreement"])
-    _fig_distribution(dist, fig_dir / FIG_NAMES["distribution"])
-    _fig_coverage(cov, fig_dir / FIG_NAMES["coverage"])
+    _fig_agreement(agree, fig_dir / FIG_NAMES["agreement"], partial)
+    _fig_distribution(dist, fig_dir / FIG_NAMES["distribution"], partial)
+    _fig_coverage(cov, fig_dir / FIG_NAMES["coverage"], partial)
     rel = {
         k: Path(os.path.relpath(fig_dir / v, Path(out_md).parent)).as_posix()
         for k, v in FIG_NAMES.items()
@@ -578,7 +646,7 @@ def render_scoring_report(
     rem_tot = rem.groupby("source_file")[["rows_in", "rows_removed", "rows_rescued"]].sum()
     cov_row = repeats[repeats["section"] == "coverage"]
     cov_median = float(cov_row["value"].iloc[0]) if not cov_row.empty else float("nan")
-    var = panel_rep.get("variants", {})
+    var = panel_rep["variants"]
     L += [f"## {SECTION_TITLES[0]}", ""]
     L += [
         f"- Scoring scope (Task 10): **{_n(scope['n_development'])}** distinct headlines "
@@ -610,10 +678,10 @@ def render_scoring_report(
         f"- Coverage cost: median {cov_median:.0f} sessions with a kept headline in the 252 "
         "sessions before a development member ticker-session (Task 7 artifact).",
         "- Filter variants not scored by FinBERT yet (*all years*): n<=3 without rescue needs "
-        f"{_n(var.get('max3', {}).get('n_extra', float('nan')))} more headlines "
-        f"({var.get('max3', {}).get('finbert_hours_at_rate', float('nan')):.1f} h at 50 titles/s); "
-        f"no filter needs {_n(var.get('nofilter', {}).get('n_extra', float('nan')))} "
-        f"({var.get('nofilter', {}).get('finbert_hours_at_rate', float('nan')):.1f} h).",
+        f"{_n(var['max3']['n_extra'])} more headlines "
+        f"({var['max3']['finbert_hours_at_rate']:.1f} h at 50 titles/s); "
+        f"no filter needs {_n(var['nofilter']['n_extra'])} "
+        f"({var['nofilter']['finbert_hours_at_rate']:.1f} h).",
         "",
         f"![Panel coverage]({rel['coverage']})",
         "",
@@ -656,10 +724,10 @@ def render_scoring_report(
         f"{lm_fp['negation_window']} tokens by a negator ({', '.join(lm_fp['negators'])}) counts "
         "as negative.",
         f"- Scored {_n(lm_m['n_scored'])} headlines at {_n(lm_m['titles_per_s'])} titles/s "
-        f"({_n(lm_m.get('n_failed', 0))} failed).",
+        f"({_n(lm_m['n_failed'])} failed).",
         f"- Share of development headlines (pooled, headline-year units) with LM score 0: "
         f"**{_pct(lm_zero)}**; with the headline stoplist (`lm_headline`: drops "
-        f"{', '.join(lm_fp['headline_stopwords'])}; masks {len(lm_fp.get('headline_masks', []))} "
+        f"{', '.join(lm_fp['headline_stopwords'])}; masks {len(lm_fp['headline_masks'])} "
         f"phrases): {_pct(lmh_zero)}. Headlines are short, so most carry no LM word.",
         "",
     ]
@@ -670,7 +738,7 @@ def render_scoring_report(
     L += [
         f"- Model `{fb_fp['repo']}` revision `{fb_fp['revision'][:12]}`, exported to ONNX "
         f"(sha256 `{fb_fp['onnx_sha256'][:12]}...`, quantization `{fb_fp['quantization']}`), "
-        f"`max_length` {fb_fp['max_length']}, onnxruntime {fb_fp.get('onnxruntime', '?')}. "
+        f"`max_length` {fb_fp['max_length']}, onnxruntime {fb_fp['onnxruntime']}. "
         "Score = `p_pos - p_neg`.",
         f"- Parity against PyTorch fp32 on {_n(parity['n_titles'])} development headlines "
         f"(thresholds: p99 |diff| < {parity['thresholds']['p99_abs_diff']}, Pearson > "
@@ -696,8 +764,8 @@ def render_scoring_report(
             }
         )
     )
-    rng = parity.get("int8_variants_p99_range", [float("nan")] * 2)
-    groups = parity.get("int8_single_group_p99", {})
+    rng = parity["int8_variants_p99_range"]
+    groups = parity["int8_single_group_p99"]
     L += [
         f"- Every int8 variant tried fails (p99 {rng[0]:.2f}-{rng[1]:.2f}). Quantizing one "
         "projection group at a time: "
@@ -718,15 +786,15 @@ def render_scoring_report(
             piv[c] = [_f(v, 1) for v in piv[c]]
     L += _table(piv.rename(columns={"batch_size": "batch"}))
     L += [
-        f"- Real scoring (Task 10, {fb_m.get('threads', '?')} threads, batch "
-        f"{fb_m.get('batch_size', '?')}, length-sorted chunks): the final run scored "
+        f"- Real scoring (Task 10, {fb_m['threads']} threads, batch "
+        f"{fb_m['batch_size']}, length-sorted chunks): the final run scored "
         f"{_n(fb_m['n_scored'])} headlines at **{_f(fb_m['titles_per_s'], 1)} titles/s**; the "
-        f"cache holds {_n(fb_m.get('n_cached_after', scope['n_headlines']))} with "
-        f"{_n(fb_m.get('n_failed', 0))} failures. The cache resumed across every interruption "
+        f"cache holds {_n(fb_m['n_cached_after'])} with "
+        f"{_n(fb_m['n_failed'])} failures. The cache resumed across every interruption "
         "without scoring a headline twice:",
         "",
     ]
-    runs = pd.DataFrame(parity.get("runs", []))
+    runs = pd.DataFrame(parity["runs"])
     if not runs.empty:
         runs["scored"] = [_n(v) for v in runs["scored"]]
         L += _table(runs.rename(columns={"titles_per_s": "titles/s (cumulative)"}))
@@ -736,25 +804,49 @@ def render_scoring_report(
     h_dev = ag("headline", "lm_vs_finbert", ALL, DEV)
     p_dev = ag("panel", "lm_vs_finbert", ALL, DEV)
     lmh_dev = ag("headline", "lm_vs_lm_headline", ALL, DEV)
-    lines = []
-    if h_dev is not None:
-        lines.append(
-            "- Headline level, pooled development: Spearman LM vs FinBERT "
-            f"**{_f(h_dev['spearman'])}** "
-            f"(n = {_n(h_dev['n'])} headlines)."
+    d_all = dist[dist["source"] == ALL]
+    w = d_all["n"] / d_all["n"].sum()
+    shares = {k: float((d_all[f"lm_share_{k}"] * w).sum()) for k in ("neg", "zero", "pos")}
+    L += [
+        "- Headline level, pooled development: Spearman LM vs FinBERT "
+        f"**{_f(h_dev['spearman'])}** (n = {_n(h_dev['n'])} headlines).",
+        f"- **Ceiling.** LM is heavily tied (about {_pct(shares['neg'], 0)} negative, "
+        f"{_pct(shares['zero'], 0)} zero and {_pct(shares['pos'], 0)} positive), so its average "
+        "ranks take a handful of values. The highest Spearman any untied score can reach "
+        "against it is `sd(LM mid-ranks) / sd(1..n)` = "
+        f"**{_f(h_dev['ceiling'])}** on these headlines (reached by a score that orders like LM). "
+        f"The observed {_f(h_dev['spearman'])} is "
+        f"{_pct(h_dev['spearman'] / h_dev['ceiling'], 0)} of that ceiling.",
+    ]
+    nz = [
+        (src, ag("headline", "lm_vs_finbert_lm_nonzero", src, DEV))
+        for src in (ALL, ALL_EXT, NASDAQ)
+    ]
+    nz = [(src, r) for src, r in nz if r is not None]
+    if nz:
+        L += [
+            "- Headlines where LM is non-zero (LM takes a side): Spearman LM vs FinBERT "
+            + "; ".join(
+                f"{_label(src)} **{_f(r['spearman'])}** (n = {_n(r['n'])})" for src, r in nz
+            )
+            + ". Most of the gap to 1 comes from the headlines LM scores 0."
+        ]
+    psrc = [(src, ag("panel", "lm_vs_finbert", src, DEV)) for src in (ALL_EXT, NASDAQ)]
+    psrc = [(src, r) for src, r in psrc if r is not None]
+    L += [
+        "- Ticker-session level (`mean_score`), pooled development: "
+        f"**{_f(p_dev['spearman'])}** (n = {_n(p_dev['n'])}; ceiling {_f(p_dev['ceiling'])})"
+        + (
+            "; by source (by-source panel): "
+            + "; ".join(f"{_label(src)} {_f(r['spearman'])} (n = {_n(r['n'])})" for src, r in psrc)
+            if psrc
+            else ""
         )
-    if p_dev is not None:
-        lines.append(
-            "- Ticker-session level (`mean_score`), pooled development: "
-            f"**{_f(p_dev['spearman'])}** "
-            f"(n = {_n(p_dev['n'])})."
-        )
-    if lmh_dev is not None:
-        lines.append(
-            f"- LM vs `lm_headline` (headline level): {_f(lmh_dev['spearman'])}; the stoplist "
-            "changes few headlines."
-        )
-    L += [*lines, ""]
+        + ".",
+        f"- LM vs `lm_headline` (headline level): {_f(lmh_dev['spearman'])}; the stoplist "
+        "changes few headlines.",
+        "",
+    ]
     by = agree[(agree["pair"] == "lm_vs_finbert") & (agree["period"] != DEV)]
     years = sorted({int(p) for p in by["period"]})
     trows = []
@@ -768,9 +860,15 @@ def render_scoring_report(
         ):
             r = ag(level, "lm_vs_finbert", source, str(y))
             row[name] = "" if r is None else _f(r["spearman"])
+        r = ag("headline", "lm_vs_finbert", ALL, str(y))
+        row["headline ceiling"] = "" if r is None else _f(r["ceiling"])
         trows.append(row)
     if trows:
-        L += ["Spearman LM vs FinBERT by session year:", ""]
+        L += [
+            f"Spearman LM vs FinBERT by session year ({_label(ALL_EXT)} {partial or ''} is a "
+            "partial year):",
+            "",
+        ]
         L += _table(pd.DataFrame(trows))
     L += [f"![Agreement by year]({rel['agreement']})", ""]
     for level, title, fb_name in (
@@ -813,8 +911,8 @@ def render_scoring_report(
     L += [f"## {SECTION_TITLES[4]}", ""]
     L += [
         "Headline scores per session year and source (a headline counts once per year within a "
-        "source; pooled counts it once per year). All_external ends on 2020-06-12, so the pooled "
-        "series is mostly Nasdaq from mid-2020 on.",
+        f"source; pooled counts it once per year). {ae_note}, so its {ae_last_year} row is a "
+        f"partial year and the pooled series is Nasdaq only after that.",
         "",
     ]
     show = dist.sort_values(["source", "year"]).copy()
@@ -841,18 +939,22 @@ def render_scoring_report(
         "a year-over-year change larger than 3 times the median absolute change of that series "
         "and larger than 0.02"
     )
-    flagged = []
-    for col, name in (
-        ("lm_mean", "LM mean"),
-        ("lm_share_zero", "LM share of zeros"),
-        ("finbert_mean", "FinBERT mean"),
-        ("finbert_share_neutral", "FinBERT neutral share"),
-    ):
+    cols4 = (
+        ("lm_mean", "LM mean", False),
+        ("lm_share_zero", "LM share of zeros", True),
+        ("finbert_mean", "FinBERT mean", False),
+        ("finbert_share_neutral", "FinBERT neutral share", True),
+    )
+    flagged, flag_keys = [], set()
+    for col, name, _ in cols4:
         nas_col = dist[dist["source"] == NASDAQ].set_index("year")[col]
         for source, y0, y1, v0, v1 in flag_jumps(dist, col):
+            flag_keys.add((col, source, y1))
             text = f"{name}, {_label(source)}: {y0} {_f(v0)} -> {y1} {_f(v1)}"
             if source == ALL and y0 in nas_col.index and y1 in nas_col.index:
                 text += f" (Nasdaq alone {_f(nas_col[y0])} -> {_f(nas_col[y1])})"
+            if source == ALL and y0 >= ae_last_year:
+                text += f" [composition change: {ae_note}]"
             flagged.append(text)
     L += [f"- Jump rule: {rule}."]
     if flagged:
@@ -867,15 +969,13 @@ def render_scoring_report(
             if g.empty or g["delta"].isna().all():
                 continue
             r = g.loc[g["delta"].abs().idxmax()]
+            tag = "flagged" if (col, source, int(r["year"])) in flag_keys else "not flagged"
             biggest.append(
-                f"{name}, {_label(source)} {int(r['year']) - 1}->{int(r['year'])} {r['delta']:+.3f}"
+                f"{name}, {_label(source)} {int(r['year']) - 1}->{int(r['year'])} "
+                f"{r['delta']:+.3f} ({tag})"
             )
     if biggest:
-        L += [
-            "- Largest year-over-year change per source (whether flagged or not): "
-            + "; ".join(biggest)
-            + "."
-        ]
+        L += ["- Largest year-over-year change per source and score: " + "; ".join(biggest) + "."]
     both = dist[dist["source"].isin([ALL_EXT, NASDAQ])]
     wide = both.pivot_table(
         index="year",
@@ -884,7 +984,7 @@ def render_scoring_report(
     )
     if ALL_EXT in wide["lm_mean"] and NASDAQ in wide["lm_mean"]:
         overlap = wide.dropna()
-        overlap = overlap[overlap.index < 2020]
+        overlap = overlap[overlap.index < ae_last_year]
         if len(overlap):
             gaps = {
                 c: float((overlap[(c, ALL_EXT)] - overlap[(c, NASDAQ)]).mean())
@@ -892,29 +992,30 @@ def render_scoring_report(
             }
             L += [
                 f"- File boundary: over {int(overlap.index.min())}-"
-                f"{int(overlap.index.max())}, when "
-                "both files are complete, All_external minus Nasdaq averages "
-                f"{gaps['lm_mean']:+.3f} for the LM mean, {gaps['finbert_mean']:+.3f} for the "
-                "FinBERT "
-                f"mean, {100 * gaps['lm_share_zero']:+.1f} points for the LM share of zeros and "
+                f"{int(overlap.index.max())}, when both files are complete, All_external minus "
+                f"Nasdaq averages {gaps['lm_mean']:+.3f} for the LM mean, "
+                f"{gaps['finbert_mean']:+.3f} for the FinBERT mean, "
+                f"{100 * gaps['lm_share_zero']:+.1f} points for the LM share of zeros and "
                 f"{100 * gaps['finbert_share_neutral']:+.1f} points for the FinBERT neutral share. "
                 "The two files carry different headline mixes, so a pooled series changes level "
-                "when All_external stops in mid-2020 even if neither source moves.",
+                "when All_external stops even if neither source moves.",
             ]
     nas = dist[dist["source"] == NASDAQ].set_index("year")
     pooled = dist[dist["source"] == ALL].set_index("year")
-    yrs = [y for y in (2019, 2020, 2021) if y in nas.index and y in pooled.index]
-    if len(yrs) >= 2:
+    y0, y1 = ae_last_year, ae_last_year + 1
+    if all(y in nas.index and y in pooled.index for y in (y0, y1)):
+        moves = []
+        for col, name, is_share in cols4:
+            d_p = pooled.loc[y1, col] - pooled.loc[y0, col]
+            d_n = nas.loc[y1, col] - nas.loc[y0, col]
+            fmt = (lambda d: f"{100 * d:+.1f} points") if is_share else (lambda d: f"{d:+.3f}")
+            tag = "flagged" if (col, ALL, y1) in flag_keys else "not flagged"
+            moves.append(f"{name} pooled {fmt(d_p)} ({tag}; Nasdaq alone {fmt(d_n)})")
         L += [
-            "- Around 2020: FinBERT mean, Nasdaq "
-            + ", ".join(f"{y} {_f(nas.loc[y, 'finbert_mean'])}" for y in yrs)
-            + "; pooled "
-            + ", ".join(f"{y} {_f(pooled.loc[y, 'finbert_mean'])}" for y in yrs)
-            + ". LM mean, Nasdaq "
-            + ", ".join(f"{y} {_f(nas.loc[y, 'lm_mean'])}" for y in yrs)
-            + "; pooled "
-            + ", ".join(f"{y} {_f(pooled.loc[y, 'lm_mean'])}" for y in yrs)
-            + ".",
+            f"- Around {y0}: from {y0} to {y1} the pooled series loses All_external "
+            f"({ae_note}). Pooled moves, flagged or not: " + "; ".join(moves) + ". Where the "
+            "pooled move is larger than Nasdaq's own, the difference is composition, not a "
+            "change in tone."
         ]
     L += [
         "- Consequence: any time-series use of the pooled signal must standardise within "
@@ -974,7 +1075,7 @@ def render_scoring_report(
         f"- Ingestion (Task 4, *all years*): {_n(prices['rows_read'])} price rows read, "
         f"{_n(prices['rows_rejected_nonpositive'])} ticker-days dropped for a non-positive "
         f"close/high/low/adj_close, {_n(prices['rows_open_set_nan'])} non-positive opens set to "
-        f"NaN (day kept), {_n(prices.get('rows_rejected_nan', 0))} rows dropped for missing "
+        f"NaN (day kept), {_n(prices['rows_rejected_nan'])} rows dropped for missing "
         f"values; {_n(prices['rows_written'])} written. No interpolation.",
         f"- Truncated FNSPID files (Task 5): {_n(st.get('extended', 0))} extended from Yahoo to "
         f"2021-12-31 ({_n(n_added)} rows), {_n(st.get('missing_on_yahoo', 0))} not on Yahoo "
@@ -1015,16 +1116,21 @@ def render_scoring_report(
         "Development panel: "
         + "; ".join(abn_line(m) for m in METHODS)
         + ". Plan 3 should winsorize abn_score or floor the std.",
-        "- **Window age.** The 60-news-session baseline has no age cap; for sparse tickers it can "
-        "reach back years. Cap it or report the baseline span.",
+        f"- **Window age.** The {WINDOW}-news-session baseline has no age cap; for sparse "
+        "tickers it reaches back years. Development, LM: "
+        f"{_pct(abn.loc['lm', 'n_baseline_gt_2y'] / abn.loc['lm', 'n_valid'])} of valid rows "
+        f"({_n(abn.loc['lm', 'n_baseline_gt_2y'])} of {_n(abn.loc['lm', 'n_valid'])}) have a "
+        "baseline older than 2 years (oldest baseline session more than 730 days before t), "
+        f"and {_n(abn.loc['lm', 'n_after_gap_gt_1y'])} follow a gap of more than a year without "
+        "news. Cap the window by age or report the baseline span.",
         "- **Per-source and per-period reporting.** The sources differ in level and mix (see "
         "Distribution); report results per source (by-source panel) and per period (2009-2019, "
         "2020, 2021).",
         "- **+1 day shift robustness.** Rerun on `sentiment_daily_shift.parquet`. Never a -1 day "
         "shift in tradable results: it can leak information.",
         f"- **Filter variants.** n<=3 without rescue and no filter need about "
-        f"{var.get('max3', {}).get('finbert_hours_at_rate', float('nan')):.1f} h and "
-        f"{var.get('nofilter', {}).get('finbert_hours_at_rate', float('nan')):.1f} h of FinBERT; "
+        f"{var['max3']['finbert_hours_at_rate']:.1f} h and "
+        f"{var['nofilter']['finbert_hours_at_rate']:.1f} h of FinBERT; "
         "LM is seconds.",
         "- **lm_headline** as a robustness check next to pure LM (canonical).",
         "- **Reference mismatch per period** (TT and the other mismatch tickers): check which "

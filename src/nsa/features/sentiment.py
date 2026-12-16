@@ -122,15 +122,17 @@ def daily_panel(
 
     ``by_source`` keeps sources apart (a ``source_file`` first column; abn_score per source).
     Returns the panel and stats: ``rows_in, duplicates_dropped``, ``missing_scores`` per method
-    (deduplicated rows whose hash has no score in that method, so a hash scored by one method
-    only shows up), ``n_rows`` and ``abn_sd_zero`` per method.
+    (deduplicated rows whose hash has no score in that method, for every method of ``METHODS``:
+    a hash scored by one method only shows up, and a method with no scores shows the full row
+    count), ``n_rows`` and ``abn_sd_zero`` per method.
     """
     keys = (["source_file"] if by_source else []) + ROW_KEYS
     deduped, n_dup = dedupe_rows(rows, keys)
     scored = deduped[keys].merge(scores[["headline_hash", "method", "score"]], on="headline_hash")
+    by_method = {str(m): set(g) for m, g in scores.groupby("method")["headline_hash"]}
+    methods = [*METHODS, *sorted(set(by_method) - set(METHODS))]
     missing = {
-        str(m): int((~deduped["headline_hash"].isin(set(g))).sum())
-        for m, g in scores.groupby("method", sort=True)["headline_hash"]
+        m: int((~deduped["headline_hash"].isin(by_method.get(m, set()))).sum()) for m in methods
     }
     group = (["source_file"] if by_source else []) + ["ticker", "session", "method"]
     s = scored["score"].astype("float64")

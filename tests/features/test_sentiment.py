@@ -171,7 +171,8 @@ def test_panel_aggregates_and_counts_duplicates_once():
     scores = _scores({"h1": 0.5, "h2": -1.0, "h3": 0.0, "h4": 1.0})
     panel, stats = sentiment.daily_panel(rows, scores)
     assert stats["duplicates_dropped"] == 2
-    assert stats["missing_scores"] == {"lm": 0}
+    # No lm_headline / finbert scores at all: every deduplicated row (5) is missing there.
+    assert stats["missing_scores"] == {"lm": 0, "lm_headline": 5, "finbert": 5}
     row = panel.set_index("ticker").loc["AAA"]
     assert row["n_headlines"] == 4
     assert row["sum_score"] == pytest.approx(0.5)
@@ -187,7 +188,7 @@ def test_panel_long_by_method_and_missing_scores():
     scores = pd.concat([_scores({"h1": 1.0}), _scores({"h1": -0.3}, "finbert")])
     panel, stats = sentiment.daily_panel(rows, scores)
     assert sorted(panel["method"]) == ["finbert", "lm"]
-    assert stats["missing_scores"] == {"finbert": 1, "lm": 1}  # hx has no score at all
+    assert stats["missing_scores"] == {"lm": 1, "lm_headline": 2, "finbert": 1}
     assert (panel["n_headlines"] == 1).all()
 
 
@@ -196,7 +197,7 @@ def test_missing_scores_counted_per_method():
     # h2 has an LM score but no FinBERT score: visible in the finbert count only.
     scores = pd.concat([_scores({"h1": 1.0, "h2": 0.0}), _scores({"h1": -0.3}, "finbert")])
     panel, stats = sentiment.daily_panel(rows, scores)
-    assert stats["missing_scores"] == {"finbert": 1, "lm": 0}
+    assert stats["missing_scores"] == {"lm": 0, "lm_headline": 2, "finbert": 1}
     assert panel.set_index("method")["n_headlines"].to_dict() == {"finbert": 1, "lm": 2}
 
 
@@ -324,7 +325,7 @@ def test_build_sentiment_reads_no_prices_or_returns(tmp_path, monkeypatch):
     monkeypatch.setattr(sentiment, "score_table", lambda s: _scores({"h1": 1.0, "h2": -1.0}))
     report = sentiment.build_sentiment(settings_, variant_counts=False, log=lambda m: None)
     assert report["canonical"]["n_rows"] == {"lm": 2}
-    assert report["canonical"]["missing_scores"] == {"lm": 0}
+    assert report["canonical"]["missing_scores"] == {"lm": 0, "lm_headline": 2, "finbert": 2}
     summary = pd.read_csv(tmp_path / "results" / "sentiment_panel_summary.csv")
     assert summary["year"].tolist() == [2015]  # the 2022 (holdout) session is left out
 
