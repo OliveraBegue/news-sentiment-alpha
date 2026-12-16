@@ -1116,3 +1116,84 @@ def text_benchmark(
     table = pd.DataFrame(rows).sort_values("titles_per_s", ascending=False)
     out = write_artifact(table, settings.paths.results / "finbert_benchmark.csv", settings)
     typer.echo(f"wrote {out}")
+
+
+@text_app.command("score")
+def text_score(
+    method: Annotated[str, typer.Option(help="lm, finbert or both.")] = "both",
+    limit: Annotated[
+        int | None, typer.Option(help="Score at most N new headlines per method in this run.")
+    ] = None,
+    chunk_size: Annotated[
+        int | None, typer.Option(help="Headlines per cache part (default: lm 100k, finbert 16k).")
+    ] = None,
+    threads: Annotated[int, typer.Option(help="onnxruntime threads (FinBERT).")] = 8,
+    batch_size: Annotated[int, typer.Option(help="FinBERT batch size.")] = 128,
+) -> None:
+    """Score in-scope headlines into the resumable cache data/interim/scores/<method>/.
+
+    Scope: distinct headlines with a session on S&P 500 members (dev_start..data_end) plus
+    FAANG, after the repeated-headline rule. Reads headlines only (no prices or returns).
+    Already cached headlines are skipped; a cache scored under another model fingerprint is
+    refused. Writes results/scoring_report.json (entries of other methods are kept).
+    """
+    import sys
+    import time
+
+    import pandas as pd
+
+    from nsa.artifacts import write_artifact
+    from nsa.config import load_settings
+    from nsa.text import scoring
+
+    if method not in ("lm", "finbert", "both"):
+        raise typer.BadParameter(f"--method takes lm, finbert or both, got {method!r}")
+    if limit is not None and limit < 0:
+        raise typer.BadParameter(f"--limit must be >= 0, got {limit}")
+    settings = load_settings()
+    methods = ["lm", "finbert"] if method == "both" else [method]
+    t0 = time.perf_counter()
+    candidates = scoring.load_scope(settings)
+    n_dev = int((candidates["first_session"] < pd.Timestamp(settings.dates.holdout_start)).sum())
+    typer.echo(
+        f"scope: {len(candidates):,} headlines ({n_dev:,} with a development session); "
+        f"loaded in {time.perf_counter() - t0:.0f} s",
+    )
+
+    def progress(info: dict) -> None:
+        rate = info["scored"] / info["seconds"] if info["seconds"] > 0 else float("nan")
+        eta = info["remaining"] / rate / 3600 if rate > 0 else float("nan")
+        typer.echo(
+            f"[{info['method']}] chunk {info['chunks_done']}: {info['scored']:,} scored, "
+            f"{info['remaining']:,} left, {rate:.1f} titles/s, ETA {eta:.2f} h"
+        )
+        sys.stdout.flush()
+
+    path = settings.paths.results / "scoring_report.json"
+    previous = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    report = {k: v for k, v in previous.get("methods", {}).items() if k not in methods}
+    for m in methods:
+        scorer = scoring.build_scorer(settings, m, threads=threads, batch_size=batch_size)
+        rep = scoring.score_headlines(
+            settings,
+            m,
+            limit=limit,
+            scorer=scorer,
+            candidates=candidates,
+            chunk_size=chunk_size,
+            progress=progress,
+        )
+        entry = rep.to_dict()
+        if m == "finbert":
+            entry.update(threads=threads, batch_size=batch_size)
+        report[m] = entry
+        typer.echo(json.dumps({k: v for k, v in entry.items() if k != "fingerprint"}, default=str))
+    out = write_artifact(
+        {
+            "scope": {"n_headlines": int(len(candidates)), "n_development": n_dev},
+            "methods": dict(sorted(report.items())),
+        },
+        path,
+        settings,
+    )
+    typer.echo(f"wrote {out}")

@@ -310,3 +310,21 @@ def test_cli_benchmark_defaults_to_configured_precision(monkeypatch):
     result = CliRunner().invoke(app, ["text", "benchmark", "--n", "1"])
     assert isinstance(result.exception, Stop)
     assert seen == ["fp32"]
+
+
+def test_model_fingerprint(tiny):
+    import hashlib
+    from importlib.metadata import version
+
+    fp32 = finbert.fp32_path(tiny["int8"])
+    fp = finbert.model_fingerprint(fp32, max_length=64)
+    assert fp["onnx_sha256"] == hashlib.sha256(Path(fp32).read_bytes()).hexdigest()
+    assert fp["onnx_file"] == Path(fp32).name
+    assert fp["labels"] == ["neutral", "positive", "negative"]
+    assert fp["max_length"] == 64
+    assert fp["revision"] is None
+    assert fp["quantization"] == "none"
+    assert fp["onnxruntime"] == version("onnxruntime")
+    assert fp["transformers"] == version("transformers")
+    assert fp["torch"] == version("torch")
+    assert finbert.model_fingerprint(fp32, max_length=32) != fp

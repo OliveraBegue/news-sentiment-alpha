@@ -14,6 +14,12 @@ within 3 tokens by one of their six negators (``no``, ``not``, ``none``, ``neith
 ``never``, ``nobody``) counts as negative; negative words are never flipped. Contractions
 split ("don't" -> "don", "t"), so they never negate (0.14% of positive hits in headlines).
 ``lm_score = (n_pos - n_neg) / max(n_pos + n_neg, 1)``, so a title with no LM word scores 0.
+
+Headline variant (robustness only; pure LM is canonical): :func:`lm_score_headline` drops
+words that are genre-neutral or mis-signed in headlines (``HEADLINE_STOPWORDS``: despite,
+exclusive, disclosed, volatility, alliance) and masks the phrases "best buy" (the company),
+"strong buy" (rank boilerplate) and "terms (not) disclosed" (deal boilerplate). Masked words
+become placeholder tokens, so token positions (and the negation window) are unchanged.
 """
 
 from __future__ import annotations
@@ -27,6 +33,15 @@ import pandas as pd
 _TOKEN = re.compile(r"[a-z]+")
 NEGATORS = frozenset({"no", "not", "none", "neither", "never", "nobody"})
 NEGATION_WINDOW = 3
+HEADLINE_STOPWORDS = frozenset({"despite", "exclusive", "disclosed", "volatility", "alliance"})
+# (pattern on the lowercased title, replacement): same number of [a-z]+ tokens, none in LM.
+_MASK = "zzmask"
+HEADLINE_MASKS = (
+    (re.compile(r"\bbest buy\b"), f"{_MASK} {_MASK}"),
+    (re.compile(r"\bstrong[- ]buy\b"), f"{_MASK} {_MASK}"),
+    (re.compile(r"\bterms not disclosed\b"), f"terms {_MASK} {_MASK}"),
+    (re.compile(r"\bterms disclosed\b"), f"terms {_MASK}"),
+)
 
 
 @dataclass(frozen=True)
@@ -77,3 +92,25 @@ def lm_score(titles: pd.Series, lm: LMDictionary) -> pd.DataFrame:
     total = (out["n_pos"] + out["n_neg"]).clip(lower=1)
     out["lm_score"] = (out["n_pos"] - out["n_neg"]) / total
     return out
+
+
+def mask_headline(title: object) -> object:
+    """Lowercased ``title`` with the :data:`HEADLINE_MASKS` phrases replaced (non-str as is)."""
+    if not isinstance(title, str):
+        return title
+    out = title.lower()
+    for pattern, repl in HEADLINE_MASKS:
+        out = pattern.sub(repl, out)
+    return out
+
+
+def lm_score_headline(titles: pd.Series, lm: LMDictionary) -> pd.Series:
+    """Headline stoplist variant of ``lm_score`` (module docstring), on the index of ``titles``.
+
+    A robustness score only; :func:`lm_score` stays canonical.
+    """
+    trimmed = LMDictionary(
+        positive=lm.positive - HEADLINE_STOPWORDS, negative=lm.negative - HEADLINE_STOPWORDS
+    )
+    out = lm_score(titles.map(mask_headline), trimmed)["lm_score"]
+    return out.rename("lm_score_headline")

@@ -5,7 +5,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from nsa.text.lexicon import LMDictionary, lm_score, load_lm
+from nsa.text.lexicon import LMDictionary, lm_score, lm_score_headline, load_lm
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "lm_sample.csv"
 
@@ -106,3 +106,52 @@ def test_negator_inside_another_word_does_not_count(lm):
 def test_negation_applies_to_each_positive_in_window(lm):
     out = _score(lm, "no strong gain")
     assert (out.iloc[0]["n_pos"], out.iloc[0]["n_neg"]) == (0, 2)
+
+
+# --------------------------------------------------------------------------------------------
+# Headline stoplist variant (robustness score, Task 10)
+# --------------------------------------------------------------------------------------------
+
+
+@pytest.fixture(scope="module")
+def lm_headline() -> LMDictionary:
+    return LMDictionary(
+        positive=frozenset({"best", "strong", "good", "alliance", "exclusive"}),
+        negative=frozenset({"despite", "disclosed", "volatility", "loss"}),
+    )
+
+
+def _variant(lm: LMDictionary, *titles) -> list[float]:
+    return lm_score_headline(pd.Series(list(titles)), lm).tolist()
+
+
+def test_headline_variant_drops_stopwords(lm_headline):
+    titles = [
+        "EXCLUSIVE-Alliance shares rise",
+        "Good quarter despite low volatility",
+        "loss widens",
+    ]
+    assert _score(lm_headline, *titles)["lm_score"].tolist() == [1.0, -1 / 3, -1.0]
+    assert _variant(lm_headline, *titles) == [0.0, 1.0, -1.0]
+
+
+def test_headline_variant_masks_phrases(lm_headline):
+    titles = [
+        "Best Buy posts loss",
+        "Zacks Rank #1 (Strong Buy): good pick",
+        "Strong-Buy stocks",
+        "No terms disclosed in good deal",
+        "Terms not disclosed",
+        "best quarter, strong demand",
+    ]
+    assert _variant(lm_headline, *titles) == [-1.0, 1.0, 0.0, 1.0, 0.0, 1.0]
+    # Pure LM is unchanged by the variant.
+    assert _score(lm_headline, *titles)["lm_score"].tolist()[0] == 0.0
+
+
+def test_headline_variant_index_and_missing(lm_headline):
+    titles = pd.Series(["best buy", None, "good"], index=[5, 6, 7])
+    out = lm_score_headline(titles, lm_headline)
+    assert out.name == "lm_score_headline"
+    assert list(out.index) == [5, 6, 7]
+    assert out.tolist() == [0.0, 0.0, 1.0]

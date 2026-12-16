@@ -1,0 +1,288 @@
+"""Resumable, cached headline scoring (fake scorers; no model, no processed data)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pyarrow.parquet as pq
+import pytest
+
+from nsa.config import Settings, load_settings
+from nsa.data.news import headline_hash, normalize_title
+from nsa.text import scoring
+from nsa.text.lexicon import LMDictionary
+
+
+def _settings(root: Path) -> Settings:
+    s = load_settings()
+    paths = s.paths.model_copy(
+        update={
+            "root": root,
+            "raw": root / "data" / "raw",
+            "interim": root / "data" / "interim",
+            "processed": root / "data" / "processed",
+            "results": root / "results",
+            "reports": root / "reports",
+        }
+    )
+    return s.model_copy(update={"paths": paths})
+
+
+@pytest.fixture
+def settings(tmp_path) -> Settings:
+    return _settings(tmp_path)
+
+
+class FakeScorer:
+    """Scores a title by its length; records every call; can fail on the n-th call."""
+
+    method = "fake"
+
+    def __init__(self, tag: str = "v1", fail_on_call: int | None = None) -> None:
+        self.tag = tag
+        self.fail_on_call = fail_on_call
+        self.calls: list[list[str]] = []
+
+    def fingerprint(self) -> dict:
+        return {"scorer": "fake", "tag": self.tag}
+
+    def score(self, titles: list[str]) -> pd.DataFrame:
+        self.calls.append(list(titles))
+        if self.fail_on_call is not None and len(self.calls) == self.fail_on_call:
+            raise RuntimeError("simulated crash in the middle of a chunk")
+        return pd.DataFrame({"score": [float(len(t)) for t in titles], "model_revision": self.tag})
+
+    @property
+    def seen(self) -> list[str]:
+        return [t for call in self.calls for t in call]
+
+
+def _candidates(titles: list[str | None]) -> pd.DataFrame:
+    hashes = [
+        headline_hash(t) if isinstance(t, str) else f"nohash{i}" for i, t in enumerate(titles)
+    ]
+    return pd.DataFrame(
+        {
+            "headline_hash": hashes,
+            "title_norm": titles,
+            "first_session": pd.Timestamp("2015-03-02"),
+        }
+    )
+
+
+TITLES = [f"headline number {i} about company {i % 3}" for i in range(10)]
+
+
+def _cache(settings: Settings, method: str = "lm") -> pd.DataFrame:
+    return scoring.load_scores(settings, method)
+
+
+def _part_files(settings: Settings, method: str = "lm") -> list[Path]:
+    return sorted(scoring.cache_dir(settings, method).iterdir())
+
+
+# --------------------------------------------------------------------------------------------
+# Resume and atomic chunks
+# --------------------------------------------------------------------------------------------
+
+
+def test_resume_does_not_rescore(settings):
+    cands = _candidates(TITLES)
+    first = FakeScorer()
+    rep1 = scoring.score_headlines(
+        settings, "lm", limit=4, scorer=first, candidates=cands, chunk_size=3
+    )
+    assert (rep1.n_candidates, rep1.n_cached_before, rep1.n_scored, rep1.n_failed) == (10, 0, 4, 0)
+    assert len(first.seen) == 4
+    assert len(_cache(settings)) == 4
+
+    second = FakeScorer()
+    rep2 = scoring.score_headlines(settings, "lm", scorer=second, candidates=cands, chunk_size=3)
+    assert (rep2.n_candidates, rep2.n_cached_before, rep2.n_scored) == (10, 4, 6)
+    assert set(second.seen).isdisjoint(first.seen)
+    assert sorted(first.seen + second.seen) == sorted(TITLES)
+
+    cache = _cache(settings)
+    assert len(cache) == 10 and cache["headline_hash"].is_unique
+    assert set(cache["headline_hash"]) == set(cands["headline_hash"])
+    # A third run has nothing left to do.
+    third = FakeScorer()
+    rep3 = scoring.score_headlines(settings, "lm", scorer=third, candidates=cands, chunk_size=3)
+    assert (rep3.n_cached_before, rep3.n_scored) == (10, 0)
+    assert third.calls == []
+
+
+def test_interrupted_batch_not_half_written(settings):
+    cands = _candidates(TITLES)
+    crashing = FakeScorer(fail_on_call=2)
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        scoring.score_headlines(settings, "lm", scorer=crashing, candidates=cands, chunk_size=3)
+    # Only the first, complete chunk is in the cache; nothing of the second one.
+    files = _part_files(settings)
+    assert [f.name for f in files] == ["part-00000.parquet"]
+    assert len(_cache(settings)) == 3
+
+    resumed = FakeScorer()
+    rep = scoring.score_headlines(settings, "lm", scorer=resumed, candidates=cands, chunk_size=3)
+    assert (rep.n_cached_before, rep.n_scored) == (3, 7)
+    assert set(resumed.seen).isdisjoint(crashing.calls[0])
+    cache = _cache(settings)
+    assert len(cache) == 10 and cache["headline_hash"].is_unique
+
+
+def test_crash_while_writing_leaves_no_part(settings, monkeypatch):
+    cands = _candidates(TITLES)
+    real_write = pq.write_table
+
+    def broken_write(table, where, **kw):
+        Path(where).write_bytes(b"half a parquet file")
+        raise OSError("disk full")
+
+    monkeypatch.setattr(scoring.pq, "write_table", broken_write)
+    with pytest.raises(OSError, match="disk full"):
+        scoring.score_headlines(settings, "lm", scorer=FakeScorer(), candidates=cands, chunk_size=3)
+    assert not list(scoring.cache_dir(settings, "lm").glob("part-*.parquet"))
+
+    monkeypatch.setattr(scoring.pq, "write_table", real_write)
+    # A stray temporary file from a killed process is ignored and removed on the next run.
+    stray = scoring.cache_dir(settings, "lm") / ".part-00007.parquet.tmp"
+    stray.write_bytes(b"junk")
+    rep = scoring.score_headlines(settings, "lm", scorer=FakeScorer(), candidates=cands)
+    assert rep.n_scored == 10
+    assert not stray.exists()
+    assert len(_cache(settings)) == 10
+
+
+def test_same_normalized_title_shares_score(settings):
+    raw = ["Apple  Beats Estimates", "apple beats estimates ", "APPLE BEATS ESTIMATES"]
+    keyed = pd.DataFrame(
+        {
+            "ticker": ["AAPL", "AAPL", "AAPL"],
+            "session": pd.to_datetime(["2015-03-02", "2015-03-03", "2016-01-05"]),
+            "title_norm": [normalize_title(t) for t in raw],
+        }
+    )
+    keyed["headline_hash"] = keyed["title_norm"].map(headline_hash)
+    cands = scoring.scope_table(keyed, {"AAPL"})
+    assert len(cands) == 1
+    assert cands["first_session"].iloc[0] == pd.Timestamp("2015-03-02")
+
+    fake = FakeScorer()
+    rep = scoring.score_headlines(settings, "lm", scorer=fake, candidates=cands)
+    assert rep.n_scored == 1 and fake.seen == ["apple beats estimates"]
+    joined = keyed.merge(_cache(settings), on="headline_hash", how="left")
+    assert joined["score"].notna().all() and joined["score"].nunique() == 1
+
+
+def test_scope_includes_faang_and_members_only():
+    keyed = pd.DataFrame(
+        {
+            "ticker": ["AAPL", "XYZ", "NOPE", "XYZ", None, "XYZ"],
+            "session": pd.to_datetime(
+                ["2015-01-05", "2022-03-01", "2015-01-05", None, "2015-01-05", "2012-01-04"]
+            ),
+            "title_norm": [
+                "faang news",
+                "member news",
+                "other news",
+                "no session",
+                "no ticker",
+                "member news",
+            ],
+        }
+    )
+    keyed["headline_hash"] = keyed["title_norm"].map(headline_hash)
+    members = pd.DataFrame(
+        {"session": pd.to_datetime(["2013-01-02", "2014-01-02"]), "ticker": ["XYZ", "XYZ"]}
+    )
+    universe = scoring.scope_universe(members)
+    assert {"AAPL", "AMZN", "META", "NFLX", "GOOGL", "XYZ"} == universe
+    cands = scoring.scope_table(keyed, universe)
+    assert sorted(cands["title_norm"]) == ["faang news", "member news"]
+    assert list(cands.columns) == ["headline_hash", "title_norm", "first_session"]
+    member = cands.set_index("title_norm").loc["member news", "first_session"]
+    assert member == pd.Timestamp("2012-01-04")  # earliest session; holdout rows are in scope too
+
+
+def test_fingerprint_mismatch_refuses_to_resume(settings):
+    cands = _candidates(TITLES)
+    scoring.score_headlines(settings, "lm", limit=4, scorer=FakeScorer("v1"), candidates=cands)
+    before = {p.name: p.stat().st_mtime_ns for p in _part_files(settings)}
+    other = FakeScorer("v2")
+    with pytest.raises(scoring.ScoreCacheMismatchError, match="fingerprint"):
+        scoring.score_headlines(settings, "lm", scorer=other, candidates=cands)
+    assert other.calls == []
+    assert {p.name: p.stat().st_mtime_ns for p in _part_files(settings)} == before
+    # Each part stores the fingerprint it was scored with.
+    assert scoring.part_fingerprint(_part_files(settings)[0]) == {"scorer": "fake", "tag": "v1"}
+
+
+def test_missing_titles_are_counted_failed(settings):
+    titles = ["good headline", None, np.nan, "", "   ", "another headline"]
+    cands = _candidates(titles)
+    fake = FakeScorer()
+    rep = scoring.score_headlines(settings, "lm", scorer=fake, candidates=cands)
+    assert (rep.n_candidates, rep.n_scored, rep.n_failed) == (6, 2, 4)
+    assert sorted(fake.seen) == ["another headline", "good headline"]
+    assert len(_cache(settings)) == 2
+
+
+def test_unknown_method_raises(settings):
+    with pytest.raises(ValueError, match="method"):
+        scoring.score_headlines(settings, "vader", scorer=FakeScorer(), candidates=_candidates([]))
+
+
+def test_report_fields(settings):
+    rep = scoring.score_headlines(
+        settings, "lm", scorer=FakeScorer(), candidates=_candidates(TITLES), chunk_size=4
+    )
+    d = rep.to_dict()
+    for key in ("n_candidates", "n_cached_before", "n_scored", "n_failed", "seconds"):
+        assert key in d
+    assert d["n_chunks"] == 3
+    assert d["method"] == "lm"
+    assert d["fingerprint"] == {"scorer": "fake", "tag": "v1"}
+
+
+# --------------------------------------------------------------------------------------------
+# Scorer adapters
+# --------------------------------------------------------------------------------------------
+
+
+def test_lm_scorer_columns():
+    lm = LMDictionary(positive=frozenset({"good", "best"}), negative=frozenset({"despite"}))
+    scorer = scoring.LMScorer(lm, {"dictionary_sha256": "abc"})
+    out = scorer.score(["good results despite weak sales", "best buy shares rise"])
+    assert list(out.columns) == [
+        "n_tokens",
+        "n_pos",
+        "n_neg",
+        "lm_score",
+        "lm_score_headline",
+        "score",
+        "model_revision",
+    ]
+    assert out["score"].tolist() == out["lm_score"].tolist() == [0.0, 1.0]
+    # The headline variant drops "despite" and masks "best buy".
+    assert out["lm_score_headline"].tolist() == [1.0, 0.0]
+    assert scorer.fingerprint()["dictionary_sha256"] == "abc"
+
+
+class _FakeFinBert:
+    labels = ["neutral", "positive", "negative"]
+
+    def score(self, titles):
+        return np.tile(np.array([[0.5, 0.3, 0.2]], dtype=np.float32), (len(titles), 1))
+
+
+def test_finbert_adapter_maps_labels():
+    scorer = scoring.FinBertCacheScorer(_FakeFinBert(), {"revision": "0bc2ac10dda6xxxx"})
+    out = scorer.score(["a", "b"])
+    # Probability columns follow the model's label order; score = p_pos - p_neg.
+    assert list(out.columns) == ["p_neu", "p_pos", "p_neg", "score", "model_revision"]
+    np.testing.assert_allclose(out["p_pos"], 0.3)
+    np.testing.assert_allclose(out["p_neg"], 0.2)
+    np.testing.assert_allclose(out["score"], 0.1, atol=1e-6)
+    assert (out["model_revision"] == "0bc2ac10dda6xxxx").all()

@@ -101,6 +101,46 @@ def model_metadata(path: Path | str) -> dict:
     return json.loads(props[_META_KEY])
 
 
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
+def _version(package: str) -> str | None:
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version(package)
+    except PackageNotFoundError:
+        return None
+
+
+def model_fingerprint(path: Path | str, *, max_length: int) -> dict:
+    """What determines a score: the ONNX file (sha256), its export metadata (repo, revision,
+    quantization, label order), ``max_length`` and the onnxruntime, tokenizers, transformers and
+    torch versions. Scores made under different fingerprints must not be mixed."""
+    path = Path(path)
+    meta = model_metadata(path)
+    return {
+        "onnx_file": path.name,
+        "onnx_sha256": _sha256(path),
+        "repo": meta.get("repo"),
+        "revision": meta.get("revision"),
+        "quantization": meta.get("quantization"),
+        "labels": list(meta["labels"]),
+        "max_length": int(max_length),
+        "onnxruntime": _version("onnxruntime"),
+        "tokenizers": _version("tokenizers"),
+        "transformers": _version("transformers"),
+        "torch": _version("torch"),
+    }
+
+
 def export_onnx(repo: str, revision: str | None, out_dir: Path, *, max_length: int = 64) -> Path:
     """Export ``repo@revision`` to fp32 ONNX and a dynamic-int8 copy; return the int8 path.
 
