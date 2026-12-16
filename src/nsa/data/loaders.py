@@ -20,7 +20,7 @@ processed files anywhere else is forbidden by ``tests/data/test_loaders.py``.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 import duckdb
@@ -204,8 +204,9 @@ def load_returns(
 
     ``exclude_foreign_segments`` (default) drops the rows of foreign listing segments (an
     unrelated earlier company that used the same symbol; see :mod:`nsa.data.segments`), judged
-    against the S&P 500 constituents file. Lookbacks must still count sessions and stop at a
-    ``segment_id`` change.
+    against the S&P 500 constituents file (:func:`segment_table`) the same way whether or not
+    the holdout is unlocked. Lookbacks must still count sessions and stop at a ``segment_id``
+    change.
 
     Returns on ``prices.vendor_splice_dates`` are always invalid
     (:func:`invalidate_vendor_splices`).
@@ -226,7 +227,9 @@ def load_returns(
     canon = prices.drop_duplicates("ticker_raw").set_index("ticker_raw")["ticker"]
     rets.insert(0, "ticker", rets["ticker_raw"].map(canon))
     if exclude_foreign_segments and len(rets):
-        rets = rets[~foreign_rows(rets, segment_table(rets, settings))].copy()
+        cut = truncate or not guard.unlocked  # no row on or after the holdout start was loaded
+        seg = segment_table(rets, settings, cut_at_holdout=cut)
+        rets = rets[~foreign_rows(rets, seg)].copy()
     return apply_return_validity(rets, settings, exclude_jump_flags=exclude_jump_flags)
 
 
@@ -300,18 +303,33 @@ def constituents_path(settings: Settings) -> Path:
     return settings.paths.raw / "sp500" / SP500_FILENAME
 
 
-def segment_table(rets: pd.DataFrame, settings: Settings) -> pd.DataFrame:
+def segment_table(
+    rets: pd.DataFrame, settings: Settings, *, cut_at_holdout: bool = False
+) -> pd.DataFrame:
     """:func:`~nsa.data.segments.listing_segments` of ``rets`` (as :func:`load_returns` returns
-    them) against S&P 500 membership from the constituents file over the sessions of ``rets``."""
+    them) against S&P 500 membership from the constituents file.
+
+    Membership is judged over a fixed window, the NYSE sessions from the earlier of the first
+    loaded date and ``dates.dev_start`` through ``dates.data_end``, not over the loaded dates.
+    ``cut_at_holdout`` says the rows stop at the holdout start (truncated or locked load): a
+    segment reaching the last session before it is open-ended (``open_after``), so a listing
+    that runs into the holdout is judged as when the holdout rows are loaded.
+    """
+    from nsa.data.calendar import trading_sessions
     from nsa.data.coverage import membership_panel  # coverage imports this module
 
     path = constituents_path(settings)
     if not path.is_file():
         raise FileNotFoundError(f"missing constituents file: {path}")
-    membership = membership_panel(
-        load_constituents(path), sessions_covering(rets), ticker_map(settings)
-    )
-    return listing_segments(rets, membership)
+    dates = settings.dates
+    first = min(rets["date"].min().date(), dates.dev_start) if len(rets) else dates.dev_start
+    window = trading_sessions(first, dates.data_end)
+    membership = membership_panel(load_constituents(path), window, ticker_map(settings))
+    open_after = None
+    if cut_at_holdout:
+        before = trading_sessions(dates.holdout_start - timedelta(days=14), dates.holdout_start)
+        open_after = before[before < pd.Timestamp(dates.holdout_start)].max()
+    return listing_segments(rets, membership, open_after=open_after)
 
 
 # --------------------------------------------------------------------------------------------

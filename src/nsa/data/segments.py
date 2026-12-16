@@ -7,6 +7,11 @@ used the same symbol (BHF holds a penny stock from 2007 to 2015; CARR an unrelat
 listing). A segment is **foreign** when it overlaps no S&P 500 membership session of the file's
 canonical ticker while a later segment of the same file does. Files of non-members, and segments
 after the last member segment, are never foreign.
+
+Foreignness must not depend on whether holdout rows were loaded: membership is judged over a
+fixed window ending at ``dates.data_end`` (:func:`nsa.data.loaders.segment_table`), and when the
+rows stop at the holdout cut, a segment still running at the cut counts as running on
+(``open_after``), so a member listing that straddles the cut is recognised either way.
 """
 
 from __future__ import annotations
@@ -26,13 +31,17 @@ SEGMENT_COLUMNS = [
 ]
 
 
-def listing_segments(rets: pd.DataFrame, membership: pd.DataFrame) -> pd.DataFrame:
+def listing_segments(
+    rets: pd.DataFrame, membership: pd.DataFrame, *, open_after: pd.Timestamp | None = None
+) -> pd.DataFrame:
     """One row per (ticker_raw, segment_id) of ``rets``.
 
     ``rets`` needs ``ticker`` (canonical), ``ticker_raw``, ``segment_id`` and ``date``;
     ``membership`` has one ``(session, ticker)`` row per canonical member session
     (:func:`nsa.data.coverage.membership_panel`). ``overlaps_membership`` is True when a member
-    session of the ticker falls within ``[start, end]``. Columns: :data:`SEGMENT_COLUMNS`.
+    session of the ticker falls within ``[start, end]``; for a segment whose ``end`` is on or
+    after ``open_after`` (rows cut at the holdout while the listing goes on), within
+    ``[start, +inf)``. ``start``/``end`` stay the loaded dates. Columns: :data:`SEGMENT_COLUMNS`.
     """
     seg = (
         rets.groupby(["ticker_raw", "segment_id"], sort=True)
@@ -50,10 +59,15 @@ def listing_segments(rets: pd.DataFrame, membership: pd.DataFrame) -> pd.DataFra
     }
     empty = np.array([], dtype="datetime64[ns]")
 
+    cut = None if open_after is None else np.datetime64(pd.Timestamp(open_after), "ns")
+
     def overlaps(row) -> bool:
         s = sessions.get(row.ticker, empty)
         i = np.searchsorted(s, np.datetime64(row.start, "ns"), side="left")
-        return bool(i < len(s) and s[i] <= np.datetime64(row.end, "ns"))
+        end = np.datetime64(row.end, "ns")
+        if cut is not None and end >= cut:
+            return bool(i < len(s))
+        return bool(i < len(s) and s[i] <= end)
 
     seg["overlaps_membership"] = [overlaps(r) for r in seg.itertuples(index=False)]
     # Foreign: no overlap, but some later segment of the same file overlaps.

@@ -182,3 +182,42 @@ def test_listing_segments_command(tmp_path, monkeypatch):
     assert seg["start"].tolist() == ["2010-01-04", "2021-12-28"]
     assert (root / "results" / "listing_segments.csv.meta.json").is_file()
     assert "foreign_segments=1" in result.output
+
+
+def test_dev_returns_do_not_change_when_the_holdout_is_unlocked(tmp_path):
+    """A file whose member segment starts before the holdout cut but whose membership begins
+    in the holdout: the earlier unrelated listing is foreign whether or not the holdout rows
+    are loaded, so development returns are the same locked and unlocked."""
+    from nsa.config import config_hash
+
+    s = _settings(tmp_path)
+    _write_constituents(s, [("2000-01-03", "ZZZZ"), ("2022-03-01", "NEWCO")])
+    d = s.paths.processed / "prices"
+    d.mkdir(parents=True, exist_ok=True)
+    later = trading_sessions(date(2021, 6, 1), date(2022, 6, 30))
+    old = _prices("NEWCO", _span("2010-01-04", "2010-12-31"))
+    new = _prices("NEWCO", later)
+    pd.concat([old, new], ignore_index=True).to_parquet(d / "NEWCO.parquet", index=False)
+
+    locked = load_returns(["NEWCO"], s, guard_from_settings(s), truncate=True)
+    guard = guard_from_settings(s)
+    guard.unlock("test", config_hash(s))
+    unlocked = load_returns(["NEWCO"], s, guard)
+    dev = unlocked[unlocked["date"] < pd.Timestamp("2022-01-01")].reset_index(drop=True)
+    assert locked["date"].min() == pd.Timestamp("2021-06-01")  # the 2010 listing is foreign
+    pd.testing.assert_frame_equal(locked.reset_index(drop=True), dev)
+
+
+def test_open_ended_segment_counts_membership_after_the_cut():
+    rets = _rets(
+        [
+            _prices("AAA", _span("2010-01-04", "2010-12-31")),
+            _prices("AAA", _span("2013-06-03", "2013-12-31")),
+        ]
+    )
+    later = trading_sessions(date(2014, 3, 3), date(2014, 6, 30))  # after the loaded rows
+    members = pd.DataFrame({"session": later, "ticker": "AAA"})
+    assert not listing_segments(rets, members)["foreign"].any()
+    seg = listing_segments(rets, members, open_after=pd.Timestamp("2013-12-31"))
+    assert seg["overlaps_membership"].tolist() == [False, True]
+    assert seg["foreign"].tolist() == [True, False]

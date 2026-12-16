@@ -68,6 +68,11 @@ class HoldoutGuard:
             )
         return days >= pd.Timestamp(self.holdout_start), days
 
+    @property
+    def unlocked(self) -> bool:
+        """Read-only: True once :meth:`unlock` has been called on this guard."""
+        return self._unlocked
+
     def check(self, df: pd.DataFrame, date_col: str = "date") -> pd.DataFrame:
         """Return ``df`` unchanged, or raise if it has holdout rows and the guard is locked.
 
