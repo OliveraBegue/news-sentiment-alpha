@@ -288,3 +288,53 @@ crosscheck-members matches price files by canonical id (the `FB` file serves MET
 - *Sanity check* (2026-12-04): 100,000 development-period headlines (2010-01-01 to 2021-12-31, DuckDB reservoir sample, seed 42), before the repeated-headline filter. Headlines are short (mean 9.7 tokens, median 9), so 78% score 0. Coverage (share with at least one LM word): 24.1% in `All_external.csv` (74,479 rows), 18.9% in `nasdaq_exteral_data.csv` (25,521), 22.8% overall. Scores are nearly discrete: −1 for 11.9%, +1 for 9.7%, other non-zero values for 0.2%. Mean score −0.034 in `All_external.csv` and +0.012 in the Nasdaq file (the LM negative list is about 7 times the positive one). Negation flips 84 of 11,870 positive words (83 titles). Scoring takes about 0.3 s per 100k titles.
 - *Headline genre* (review of Task 8, 100k dev sample, seed 7). The most frequent hits are strong, gains, best, outperform (positive) and downgrades (9.6% of negative hits), misses, miss, loss (negative). The mean score is negative for three reasons, not only the longer negative list: LM lists "miss/misses" but not "beats", and "downgrade(s)" but not "upgrade(s)", so "X misses by $0.09, beats on revenue" scores −1. These are documented, not patched: "misses" and "downgrades" carry real sentiment. Some hits are genre-neutral or mis-signed in headlines: "Best Buy" (the company), "Strong Buy" (Zacks rank boilerplate), "despite" (concessive), "EXCLUSIVE-" tags, "Alliance" in company names, "No Terms Disclosed" (−1 on deal boilerplate), "Low Volatility" fund names, "jobless claims", and "breaks out/above" (bullish technical headlines scored negative).
 - *Headline stoplist variant (deferred to Tasks 10–11 as a robustness score `lm_score_headline`)*: drop despite, exclusive, disclosed, volatility, alliance and mask "best buy", "strong buy", "terms (not) disclosed". On the sample it moves coverage from 22.7% to 21.7%, changes 1,206 titles, and correlates 0.973 with pure LM. Pure LM stays the canonical score.
+
+## FinBERT (`nsa.text.finbert`, `nsa text export-finbert`, `nsa text benchmark`)
+
+- *Model*: `ProsusAI/finbert` at Hugging Face commit `0bc2ac10dda6929bcb1f77ccc43c7ec5c424f031` (`text.finbert_revision`; `main` on 2026-12-04), used for every download, export and reference run. Model files live in the HF cache and `data/interim/models/finbert-0bc2ac10dda6-{fp32,int8}.onnx` (418 MiB and 105 MiB), never in git.
+- *Input*: the normalized title (`title_norm`), truncated to `max_length = 64` WordPiece tokens (`text.max_length`); no text pair (`token_type_ids` all 0).
+- *Labels*: read from the model's `config.id2label`, never assumed. At this revision the order is `{0: positive, 1: negative, 2: neutral}`. `export_onnx` stores the order in the ONNX metadata and `FinBertScorer` reads it from there; a model whose labels are not exactly positive/negative/neutral is rejected. Score = `p_pos − p_neg` (softmax probabilities), in [−1, 1].
+- *Export*: `torch.onnx.export` (opset 17, TorchScript exporter, dynamic batch and sequence axes, logits output). The ONNX fp32 model matches PyTorch fp32 to float precision.
+- *Parity test* (Review Focus 3; 5,000 distinct development headlines, seed 2026, against PyTorch fp32; thresholds p99 |Δ(p_pos − p_neg)| < 0.02 and Pearson > 0.99, not loosened):
+
+  | ONNX model | p99 \|Δ\| | max \|Δ\| | mean \|Δ\| | Pearson | argmax agreement | result |
+  |---|---|---|---|---|---|---|
+  | fp32 (canonical) | 2.4e-6 | 7.5e-6 | 2.9e-7 | 1.0000 | 100% | pass |
+  | dynamic int8 (`quantize_dynamic`, QInt8 weights) | 0.892 | 1.252 | 0.177 | 0.887 | 85.4% | **fail** |
+
+- *Why int8 fails*: dynamic quantization (int8 weights, activations quantized per batch tensor at run time) changes 15% of FinBERT's labels on headlines. A max |Δ| of 1.25 means some headlines flip from strongly positive to strongly negative. Short headlines give FinBERT confident, near-saturated outputs, so small errors in the logits swing `p_pos − p_neg` widely. Once the export is ruled out (fp32 ONNX is exact), the error comes from quantization itself. The likely cause is a known weak point of BERT int8: a few outlier activation dimensions (residual stream, feed-forward layers) stretch the per-tensor activation scale and wipe out the resolution of every other dimension. The Task 9 diagnostics tried the variants below (scratch scripts from 2026-12-04, rerun on 2026-12-16 to log the numbers) on the first 1,000 (or 400) titles of the same seed-2026 sample, against PyTorch fp32.
+
+  | variant (1,000 headlines unless noted) | p99 \|Δ\| | Pearson | argmax agreement |
+  |---|---|---|---|
+  | ONNX fp32 (no quantization) | 0.0 | 1.0000 | 100% |
+  | default `quantize_dynamic` (QInt8, per-tensor) | 0.845 | 0.886 | 82.8% |
+  | per-channel weights | 0.839 | 0.901 | 83.7% |
+  | QUInt8 weights | 0.787 | 0.898 | 83.6% |
+  | per-channel + `reduce_range` | 0.836 | 0.890 | 82.1% |
+  | only weight MatMuls (attention score MatMuls left fp32) | 0.891 | 0.882 | 82.1% |
+  | same, per-channel | 0.794 | 0.900 | 83.6% |
+  | PyTorch `torch.ao.quantization.quantize_dynamic` (Linear, qint8; 400 headlines) | 0.924 | 0.826 | 78.0% |
+  | ONNX, only the 12 query projections quantized (400) | 0.034 | 0.9998 | 99.0% |
+  | only the 12 key projections (400) | 0.041 | 0.9997 | 99.0% |
+  | only the 12 value projections (400) | 0.126 | 0.9986 | 98.3% |
+  | only the 12 feed-forward `intermediate` projections (400) | 0.257 | 0.989 | 95.3% |
+  | quantizer run with every weight MatMul excluded (400; residual of the quantizer's graph rewrite) | 0.007 | 1.0000 | 100% |
+
+  Neither ONNX Runtime nor PyTorch dynamic int8 passes, and no scheme variant helps. Of the four projection families tested alone (query, key, value, feed-forward intermediate; the 24 attention-output and feed-forward-output projections were not tested alone), each one already breaks the 0.02 threshold. The feed-forward and value projections hurt most, and the errors compound across the 12 layers. So the failure belongs to dynamic int8 on this model, not to the export or one tool. Static or calibrated quantization, or mixed precision that keeps the sensitive layers in fp32, might pass, but it was not pursued: fp32 already meets the time budget.
+
+  int8 also makes a title's score depend on its batch mates (the activation scale is per batch), so length-sorted batching would change int8 scores; fp32 scores do not depend on the batch.
+- *Decision (controller, 2026-12-16)*: int8 is rejected. The canonical scorer is **ONNX fp32 with length-sorted batches** (`text.finbert_precision: fp32`). int8 stays available (`text.finbert_precision: int8`, `nsa text benchmark --precision int8`) only for comparison; the slow test `test_onnx_int8_parity` is a strict xfail that records the failure.
+- *Length-sorted batching*: titles are tokenized, sorted by token length (stable) and batched, so a batch pads only to its longest title, and scores are written back in input order. Tests check that sorted runs, unsorted runs and one-title batches agree within 1e-5 (a tiny random model, and 300 real development titles on the fp32 model), and that a permuted input comes back permuted the same way (tiny model).
+- *Speed* (`nsa text benchmark --precision fp32`, 10,000 development headlines, seed 2026, i7-1185G7 laptop, 4 cores / 8 threads, CPU only, one timed pass per configuration after a one-batch warm-up; `results/finbert_benchmark.csv`), in titles/s:
+
+  | threads | batch | unsorted | length-sorted |
+  |---|---|---|---|
+  | 4 | 32 | 16.2 | 35.5 |
+  | 4 | 64 | 12.7 | 40.2 |
+  | 4 | 128 | 14.4 | 42.7 |
+  | 8 | 32 | 22.7 | 37.5 |
+  | 8 | 64 | 14.7 | 39.7 |
+  | 8 | 128 | 17.6 | **57.6** |
+
+  Sorting by length is the main gain (2–3×, because most headlines are far shorter than the longest one in a random batch). Single passes on a laptop are noisy (thermal throttling, background load), so differences under about 10 t/s between sorted configurations are not meaningful. For comparison, the rejected int8 model ran at 35 t/s unsorted and 83 t/s sorted (4 threads, batch 32).
+- *Workload and time estimate*: Task 10 scores the distinct `headline_hash` values of in-scope rows (S&P 500 members 2010–2023 plus FAANG, after the Task 7 repeated-headline rule) that map to a trading session: **703,208** headlines, 600,348 of them in the development period. At the best measured rate (57.6 t/s) that is about **3.4 h** (development only: 2.9 h); at a conservative 40 t/s it is about 4.9 h. Both are below the 12 h limit, so scoring runs locally (no Kaggle).
