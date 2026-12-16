@@ -75,10 +75,12 @@ use `uv run python -m nsa` where `nsa` is blocked by Smart App Control.
 uv run nsa data price-gaps
 uv run nsa data listing-segments
 uv run nsa data vendor-splices
+uv run nsa data yahoo-aliases              # list accepted Yahoo aliases (--propose: measure new ones)
 uv run nsa data jump-check                 # needs network (Yahoo Finance)
 uv run nsa data extend-prices              # needs network the first time (pinned snapshot after)
 uv run nsa text repeated-headlines
 uv run nsa text export-finbert             # pinned ProsusAI/finbert revision -> ONNX fp32
+uv run nsa text benchmark                  # FinBERT titles/s (results/finbert_benchmark.csv)
 uv run nsa text score --method lm          # seconds
 uv run nsa text score --method finbert     # about 3-4 h on a laptop CPU; resumable
 uv run nsa text build-sentiment

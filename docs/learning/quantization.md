@@ -42,12 +42,15 @@ and the feed-forward layers (Bondarenko et al. 2021; Dettmers et al. 2022). With
 activation tensor, those few features set the range, and every other feature loses almost all
 its resolution. Per-channel *weights* do not help, because the problem is in the activations.
 
-Two features of this project make it worse:
+The damage comes from those outliers: the rounding error they cause in every other feature
+reaches the logits. How much the score then moves depends on where the headline sits:
 
-1. **Short, confident inputs.** Headlines are short and FinBERT is often near-saturated (one
-   class near probability 1). The score `p_pos - p_neg` goes through a softmax, and near
-   saturation a small error in the logits can move the score a lot, or flip which of two
-   close classes wins.
+1. **Near the decision boundary, small logit errors matter.** When one class is near
+   probability 1 the softmax is flat there, so a small logit error barely moves
+   `p_pos - p_neg`. When two classes are close (for example positive against neutral), the
+   softmax is steep and the same error moves the score a lot or flips the label. The 15%
+   of headlines whose label changed are the ones where the quantized logits crossed such a
+   boundary; the error itself is the outlier effect above, not the saturation.
 2. **Errors compound over 12 layers.** Each layer's rounding error becomes input noise for the
    next.
 
@@ -86,7 +89,7 @@ Diagnostics (first 1,000 or 400 headlines of the same sample):
 | only the 12 key projections (400) | 0.041 |
 | only the 12 value projections (400) | 0.126 |
 | only the 12 feed-forward intermediate projections (400) | 0.257 |
-| quantizer run with every weight MatMul excluded (400) | 0.007 |
+| quantizer run with every MatMul excluded (400; the 2 Gemm layers still quantized) | 0.007 |
 
 How to read it:
 
@@ -99,16 +102,23 @@ How to read it:
   (0.126) and especially the feed-forward intermediate projections (0.257) hurt most. The
   feed-forward input is where outlier features are largest, so this is the expected pattern.
   Quantized together, the families compound to the 0.85-0.9 of the full model.
-- The last row shows that the quantizer's graph rewrite alone (no weight quantized) costs
-  almost nothing (0.007): the damage is the int8 arithmetic.
+- The last row is the quantizer run with all 96 MatMul nodes excluded (0.007). A re-check
+  (2026-12-16, 400 headlines, against fp32 ONNX: p99 0.0067) found that this model still
+  contains 2 `MatMulInteger` nodes: the pooler and classifier layers are exported as `Gemm`,
+  were not in the exclusion list, and were quantized. So the 0.007 comes from those two
+  layers. It does not come from the 24 activation x activation MatMuls (QK^T and
+  attention x V): ONNX Runtime's dynamic quantizer never quantized them, because excluding only
+  the 72 weight MatMuls gives the identical graph and scores. Either way the cost is small: the
+  damage is the int8 arithmetic in the encoder's weight projections.
 
 ## The decision
 
-int8 was rejected and fp32 ONNX is the canonical scorer. The speed argument did not hold up
-either: fp32 with length-sorted batches ran at 57.6 titles/s in the benchmark (8 threads,
-batch 128) and 61.0 titles/s in the final scoring run, so the whole scope needs about 3.4 hours at
-the benchmark rate, well inside the 12-hour budget that would have required a cloud GPU. int8 measured 83 titles/s
-sorted, a gain that is not worth changing one label in seven.
+int8 was rejected and fp32 ONNX is the canonical scorer. Like for like (4 threads, batch 32,
+length-sorted), int8 ran at 83 titles/s against 35.5 for fp32, about 2.3 times faster. But
+fp32 was fast enough: its best benchmark setting (8 threads, batch 128) gave 57.6 titles/s and
+the final scoring run 61.0, so the whole scope needs about 3.4 hours at the benchmark rate,
+well inside the 12-hour budget beyond which a cloud GPU would have been needed. A 2.3 times
+speed-up is not worth changing one label in seven.
 
 Options that might have passed, and were not pursued because fp32 was fast enough:
 

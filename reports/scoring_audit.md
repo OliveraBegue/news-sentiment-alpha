@@ -1,6 +1,6 @@
 # Scoring audit (Plan 2)
 
-Generated 2026-12-16 from `results/` (commit `daccd2b`, config hash `a86faf79ce10`) by `nsa report scoring`.
+Generated 2026-12-16 from `results/` (commit `c875ed1`, config hash `a86faf79ce10`) by `nsa report scoring`.
 
 **Every figure and table covers development sessions only (sessions before 2022-01-01).** Holdout headlines are scored and sit in the cache and the panel behind the holdout guard, but no holdout-year statistic is shown here. The only figures that include holdout years are bookkeeping counts of what was processed (headlines scored, scope rows, duplicates, price rows), each marked *all years*. The report reads no prices or returns and contains no future-return figure.
 
@@ -79,25 +79,27 @@ Pooled panel (one row per ticker and session with at least one headline):
 ## Agreement
 
 - Headline level, pooled development: Spearman LM vs FinBERT **0.413** (n = 600,348 headlines).
-- Ticker-session level (`mean_score`), pooled development: **0.411** (n = 364,740).
+- **Ceiling.** LM is heavily tied (about 13% negative, 77% zero and 10% positive), so its average ranks take a handful of values. The highest Spearman any untied score can reach against it is `sd(LM mid-ranks) / sd(1..n)` = **0.734** on these headlines (reached by a score that orders like LM). The observed 0.413 is 56% of that ceiling.
+- Headlines where LM is non-zero (LM takes a side): Spearman LM vs FinBERT pooled **0.653** (n = 137,375); All_external **0.660** (n = 99,822); Nasdaq **0.628** (n = 37,701). Most of the gap to 1 comes from the headlines LM scores 0.
+- Ticker-session level (`mean_score`), pooled development: **0.411** (n = 364,740; ceiling 0.800); by source (by-source panel): All_external 0.451 (n = 251,222); Nasdaq 0.345 (n = 141,453).
 - LM vs `lm_headline` (headline level): 0.968; the stoplist changes few headlines.
 
-Spearman LM vs FinBERT by session year:
+Spearman LM vs FinBERT by session year (All_external 2020 is a partial year):
 
-| year | headline pooled | headline All_external | headline Nasdaq | ticker-session pooled |
-|---|---|---|---|---|
-| 2010 | 0.409 | 0.417 | 0.361 | 0.419 |
-| 2011 | 0.368 | 0.364 | 0.414 | 0.366 |
-| 2012 | 0.382 | 0.375 | 0.449 | 0.368 |
-| 2013 | 0.456 | 0.471 | 0.368 | 0.468 |
-| 2014 | 0.447 | 0.480 | 0.342 | 0.452 |
-| 2015 | 0.446 | 0.474 | 0.364 | 0.461 |
-| 2016 | 0.437 | 0.452 | 0.408 | 0.476 |
-| 2017 | 0.396 | 0.434 | 0.347 | 0.413 |
-| 2018 | 0.375 | 0.415 | 0.296 | 0.365 |
-| 2019 | 0.428 | 0.455 | 0.351 | 0.407 |
-| 2020 | 0.405 | 0.432 | 0.381 | 0.383 |
-| 2021 | 0.345 |  | 0.345 | 0.331 |
+| year | headline pooled | headline All_external | headline Nasdaq | ticker-session pooled | headline ceiling |
+|---|---|---|---|---|---|
+| 2010 | 0.409 | 0.417 | 0.361 | 0.419 | 0.695 |
+| 2011 | 0.368 | 0.364 | 0.414 | 0.366 | 0.640 |
+| 2012 | 0.382 | 0.375 | 0.449 | 0.368 | 0.674 |
+| 2013 | 0.456 | 0.471 | 0.368 | 0.468 | 0.737 |
+| 2014 | 0.447 | 0.480 | 0.342 | 0.452 | 0.735 |
+| 2015 | 0.446 | 0.474 | 0.364 | 0.461 | 0.747 |
+| 2016 | 0.437 | 0.452 | 0.408 | 0.476 | 0.757 |
+| 2017 | 0.396 | 0.434 | 0.347 | 0.413 | 0.729 |
+| 2018 | 0.375 | 0.415 | 0.296 | 0.365 | 0.742 |
+| 2019 | 0.428 | 0.455 | 0.351 | 0.407 | 0.770 |
+| 2020 | 0.405 | 0.432 | 0.381 | 0.383 | 0.748 |
+| 2021 | 0.345 |  | 0.345 | 0.331 | 0.669 |
 
 ![Agreement by year](figures/scoring/agreement_by_year.png)
 
@@ -123,7 +125,7 @@ Same non-zero sign: 22.7%; opposite signs: 6.2%; both zero: 0.0%. Among items wh
 
 ## Distribution
 
-Headline scores per session year and source (a headline counts once per year within a source; pooled counts it once per year). All_external ends on 2020-06-12, so the pooled series is mostly Nasdaq from mid-2020 on.
+Headline scores per session year and source (a headline counts once per year within a source; pooled counts it once per year). All_external ends mid-2020 (last panel session 2020-06-12), so its 2020 row is a partial year and the pooled series is Nasdaq only after that.
 
 | source | year | n | LM mean | LM sd | LM zero | FinBERT mean | FinBERT sd | pos | neg | neutral |
 |---|---|---|---|---|---|---|---|---|---|---|
@@ -166,10 +168,10 @@ Headline scores per session year and source (a headline counts once per year wit
 ![Distribution by year and source](figures/scoring/distribution_by_year.png)
 
 - Jump rule: a year-over-year change larger than 3 times the median absolute change of that series and larger than 0.02.
-- **Flagged jumps:** LM share of zeros, All_external: 2012 0.821 -> 2013 0.758; FinBERT neutral share, pooled: 2010 0.638 -> 2011 0.554 (Nasdaq alone 0.554 -> 0.557); FinBERT neutral share, pooled: 2020 0.527 -> 2021 0.636 (Nasdaq alone 0.600 -> 0.636); FinBERT neutral share, All_external: 2010 0.646 -> 2011 0.554; FinBERT neutral share, Nasdaq: 2011 0.557 -> 2012 0.665.
-- Largest year-over-year change per source (whether flagged or not): LM mean, All_external 2017->2018 +0.048; LM mean, Nasdaq 2018->2019 -0.050; LM mean, pooled 2017->2018 +0.028; FinBERT mean, All_external 2017->2018 +0.073; FinBERT mean, Nasdaq 2020->2021 +0.038; FinBERT mean, pooled 2017->2018 +0.050.
-- File boundary: over 2010-2019, when both files are complete, All_external minus Nasdaq averages -0.043 for the LM mean, +0.061 for the FinBERT mean, -2.2 points for the LM share of zeros and -13.2 points for the FinBERT neutral share. The two files carry different headline mixes, so a pooled series changes level when All_external stops in mid-2020 even if neither source moves.
-- Around 2020: FinBERT mean, Nasdaq 2019 0.050, 2020 0.044, 2021 0.081; pooled 2019 0.118, 2020 0.105, 2021 0.081. LM mean, Nasdaq 2019 -0.011, 2020 -0.021, 2021 0.009; pooled 2019 -0.023, 2020 -0.013, 2021 0.009.
+- **Flagged jumps:** LM share of zeros, All_external: 2012 0.821 -> 2013 0.758; FinBERT neutral share, pooled: 2010 0.638 -> 2011 0.554 (Nasdaq alone 0.554 -> 0.557); FinBERT neutral share, pooled: 2020 0.527 -> 2021 0.636 (Nasdaq alone 0.600 -> 0.636) [composition change: All_external ends mid-2020 (last panel session 2020-06-12)]; FinBERT neutral share, All_external: 2010 0.646 -> 2011 0.554; FinBERT neutral share, Nasdaq: 2011 0.557 -> 2012 0.665.
+- Largest year-over-year change per source and score: LM mean, All_external 2017->2018 +0.048 (not flagged); LM mean, Nasdaq 2018->2019 -0.050 (not flagged); LM mean, pooled 2017->2018 +0.028 (not flagged); FinBERT mean, All_external 2017->2018 +0.073 (not flagged); FinBERT mean, Nasdaq 2020->2021 +0.038 (not flagged); FinBERT mean, pooled 2017->2018 +0.050 (not flagged).
+- File boundary: over 2010-2019, when both files are complete, All_external minus Nasdaq averages -0.043 for the LM mean, +0.061 for the FinBERT mean, -2.2 points for the LM share of zeros and -13.2 points for the FinBERT neutral share. The two files carry different headline mixes, so a pooled series changes level when All_external stops even if neither source moves.
+- Around 2020: from 2020 to 2021 the pooled series loses All_external (All_external ends mid-2020 (last panel session 2020-06-12)). Pooled moves, flagged or not: LM mean pooled +0.022 (not flagged; Nasdaq alone +0.030); LM share of zeros pooled +6.1 points (not flagged; Nasdaq alone +2.3 points); FinBERT mean pooled -0.024 (not flagged; Nasdaq alone +0.038); FinBERT neutral share pooled +10.9 points (flagged; Nasdaq alone +3.6 points). Where the pooled move is larger than Nasdaq's own, the difference is composition, not a change in tone.
 - Consequence: any time-series use of the pooled signal must standardise within source (or per period, as the per-ticker abn_score already does over its own history) and report results per source and per period.
 
 ## Date-stamp test
@@ -204,7 +206,7 @@ Headline scores per session year and source (a headline counts once per year wit
 ## What this means for Plan 3/4
 
 - **abn_score tails.** LM ticker-session means are nearly discrete, so a nearly flat history gives a tiny std and very large z-scores (a std of exactly 0 gives NaN). Development panel: lm: NaN 2.0%, max |abn_score| 70.3, p99 3.37, |abn_score| > 5 on 0.10% of valid rows; lm_headline: NaN 2.0%, max |abn_score| 70.3, p99 3.45, |abn_score| > 5 on 0.12% of valid rows; finbert: NaN 1.8%, max |abn_score| 42.7, p99 2.79, |abn_score| > 5 on 0.01% of valid rows. Plan 3 should winsorize abn_score or floor the std.
-- **Window age.** The 60-news-session baseline has no age cap; for sparse tickers it can reach back years. Cap it or report the baseline span.
+- **Window age.** The 60-news-session baseline has no age cap; for sparse tickers it reaches back years. Development, LM: 7.8% of valid rows (27,934 of 357,361) have a baseline older than 2 years (oldest baseline session more than 730 days before t), and 23 follow a gap of more than a year without news. Cap the window by age or report the baseline span.
 - **Per-source and per-period reporting.** The sources differ in level and mix (see Distribution); report results per source (by-source panel) and per period (2009-2019, 2020, 2021).
 - **+1 day shift robustness.** Rerun on `sentiment_daily_shift.parquet`. Never a -1 day shift in tradable results: it can leak information.
 - **Filter variants.** n<=3 without rescue and no filter need about 1.3 h and 2.1 h of FinBERT; LM is seconds.

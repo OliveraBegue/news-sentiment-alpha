@@ -318,7 +318,7 @@ crosscheck-members matches price files by canonical id (the `FB` file serves MET
   | only the 12 key projections (400) | 0.041 | 0.9997 | 99.0% |
   | only the 12 value projections (400) | 0.126 | 0.9986 | 98.3% |
   | only the 12 feed-forward `intermediate` projections (400) | 0.257 | 0.989 | 95.3% |
-  | quantizer run with every weight MatMul excluded (400; residual of the quantizer's graph rewrite) | 0.007 | 1.0000 | 100% |
+  | quantizer run with every MatMul excluded (400; the pooler and classifier `Gemm` layers were still quantized, re-checked 2026-12-16) | 0.007 | 1.0000 | 100% |
 
   Neither ONNX Runtime nor PyTorch dynamic int8 passes, and no scheme variant helps. Of the four projection families tested alone (query, key, value, feed-forward intermediate; the 24 attention-output and feed-forward-output projections were not tested alone), each one already breaks the 0.02 threshold. The feed-forward and value projections hurt most, and the errors compound across the 12 layers. So the failure belongs to dynamic int8 on this model, not to the export or one tool. Static or calibrated quantization, or mixed precision that keeps the sensitive layers in fp32, might pass, but it was not pursued: fp32 already meets the time budget.
 

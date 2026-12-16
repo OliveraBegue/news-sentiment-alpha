@@ -22,9 +22,9 @@
     "rows_in": 779754,
     "duplicates_dropped": 195,
     "missing_scores": {
-      "finbert": 0,
       "lm": 0,
-      "lm_headline": 0
+      "lm_headline": 0,
+      "finbert": 0
     },
     "n_rows": {
       "finbert": 437275,
@@ -56,9 +56,9 @@
     "rows_in": 779754,
     "duplicates_dropped": 186,
     "missing_scores": {
-      "finbert": 0,
       "lm": 0,
-      "lm_headline": 0
+      "lm_headline": 0,
+      "finbert": 0
     },
     "n_rows": {
       "finbert": 465210,
@@ -76,8 +76,8 @@
     }
   },
   "_meta": {
-    "commit": "7fe0d24",
+    "commit": "c875ed1",
     "config_hash": "a86faf79ce10",
-    "written_at": "2026-12-16T16:35:27+00:00"
+    "written_at": "2026-12-16T17:09:47+00:00"
   }
 }

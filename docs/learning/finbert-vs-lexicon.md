@@ -23,8 +23,10 @@ Properties that follow directly from the formula:
 
 - **Transparent.** Every score can be traced to the words that produced it.
 - **Fast.** 703,208 headlines in about 11 seconds (62,000 titles/s).
-- **Sparse.** A headline with no listed word scores exactly 0. Headlines average under ten
-  tokens, so **77% of development headlines score 0**.
+- **Sparse.** A headline with no listed word scores exactly 0. Development headlines are
+  short: 10.2 LM tokens on average (median 9; all 600,348 development headlines) and 16.5
+  FinBERT word-pieces (median 15; a 50,000-headline sample, seed 0, without [CLS]/[SEP]; only
+  0.15% exceed the 64-token limit). So **77% of development headlines score 0**.
 - **Nearly discrete.** With one or two hits per headline, scores are almost always -1, 0 or +1.
 - **Blind to context.** "Misses" is negative, but "beats" is not in the list, so
   "X misses on revenue, beats on EPS" scores -1. "Downgrade" is negative, "upgrade" is not
@@ -48,9 +50,8 @@ Properties:
 - **Opaque and slower.** About 60 titles/s on a laptop CPU (3-4 hours for the whole scope),
   and no simple way to say why a score came out as it did.
 - **Its own biases.** The fine-tuning sentences were annotated by people reading news
-  sentences, not headlines from 2010-2021; it can read tone into neutral wording, and it
-  saturates on short confident text (which also made int8 quantization fail, see
-  `quantization.md`).
+  sentences, not headlines from 2010-2021, and it can read tone into neutral wording. (Why an
+  int8 version of it was rejected is a separate story: `quantization.md`.)
 
 ## How much do they agree here?
 
@@ -61,11 +62,18 @@ Rank correlation (Spearman), LM vs FinBERT:
 | headline, pooled development | 0.413 |
 | ticker-session `mean_score`, pooled development | 0.411 |
 | headline, by year | 0.345 (2021) to 0.456 (2013) |
+| headline, only where LM is non-zero (pooled / All_external / Nasdaq) | 0.653 / 0.660 / 0.628 |
+| ticker-session, by source (All_external / Nasdaq) | 0.451 / 0.345 |
 
-0.41 is a moderate correlation: the two scores share a common component (clearly good or
-clearly bad news), but most of their variation is not shared. Spearman is used rather than
-Pearson because LM is nearly discrete and has a mass at zero; ranks handle ties and do not let
-a few extreme values drive the result.
+Spearman is used rather than Pearson because LM is nearly discrete and has a mass at zero;
+ranks handle ties and do not let a few extreme values drive the result. But the ties also cap
+it. LM takes only three values on almost every headline (about 13% negative, 77% zero, 10%
+positive), so all 77% zeros share one average rank. Even a continuous score that ordered the
+headlines exactly like LM could not reach 1: the highest possible Spearman is
+`sd(LM mid-ranks) / sd(1..n)`, which is **0.734** on the 600,348 development headlines (0.800
+for the ticker-session means, which have fewer ties). So 0.413 is about 56% of what is
+attainable, not 41%. Measured where LM takes a side (non-zero), the correlation is 0.653:
+when LM has something to say, FinBERT broadly agrees.
 
 The sign matrix (headlines; FinBERT's argmax label, with neutral counted as zero) shows where
 the disagreement comes from:
@@ -82,8 +90,9 @@ Read it in three parts:
    85.8% have the same sign. Outright contradictions (LM positive, FinBERT negative or the
    reverse) are only 2.3% of headlines.
 2. **The big difference is coverage**: 29% of headlines have no LM word but a FinBERT label
-   (20.1% positive, 9.0% negative). This is the "sparse vs dense" difference above, and it
-   explains most of the gap between 0.41 and 1.
+   (20.1% positive, 9.0% negative). This is the "sparse vs dense" difference above. Part of
+   the gap between 0.41 and 1 is the tie ceiling (0.734) and most of the rest comes from these
+   headlines: on headlines where LM is non-zero the correlation rises to 0.653.
 3. **FinBERT leans positive**: it labels 20% of LM-neutral headlines positive and only 9%
    negative, while LM leans negative (its negative list is about seven times its positive
    list, and "misses"/"downgrades" are listed without their opposites). The two scores have
