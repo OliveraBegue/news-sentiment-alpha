@@ -210,6 +210,7 @@ def test_unmatched_tickers_cli(tmp_path, monkeypatch):
     row = out.set_index("ticker").loc["OLDCO"]
     assert row["n_news"] == 1 and not row["in_prices"]
     assert "AAPL" not in set(out["ticker"])
+    assert (paths.results / "unmatched_tickers.csv.meta.json").is_file()
 
 
 def test_canonical_is_case_insensitive(tmap):

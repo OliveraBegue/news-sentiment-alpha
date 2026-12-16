@@ -1144,7 +1144,7 @@ def render_scoring_report(
 
     out = Path(out_md)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text("\n".join(L), encoding="utf-8")
+    out.write_text("\n".join(L), encoding="utf-8")  # not in results/: the report
 
 
 __all__ = [

@@ -1,5 +1,7 @@
 import json
+import re
 import subprocess
+from pathlib import Path
 
 import pandas as pd
 
@@ -94,3 +96,18 @@ def test_dirty_marker_on_real_repo_ignores_results_and_reports(tmp_path):
     assert not _git_commit(sub).endswith("+dirty")
     (repo / "src" / "a.py").write_text("v2\n")
     assert _git_commit(sub).endswith("+dirty")
+
+
+# Writers in these modules produce results/ artifacts unless the line says otherwise.
+_WRITE = re.compile(r"\.to_csv\(|\.to_parquet\(|write_text\(|json\.dump\(")
+_NOT_RESULTS = "# not in results/"
+
+
+def test_results_writers_go_through_write_artifact():
+    src = Path(__file__).resolve().parents[1] / "src" / "nsa"
+    found = []
+    for rel in ("cli.py", "reporting/data_audit.py", "reporting/scoring_report.py"):
+        for i, line in enumerate((src / rel).read_text(encoding="utf-8").splitlines(), 1):
+            if _WRITE.search(line.split("#", 1)[0]) and _NOT_RESULTS not in line:
+                found.append(f"{rel}:{i}: {line.strip()}")
+    assert found == []

@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from nsa.config import load_settings
 from nsa.reporting.data_audit import SECTION_TITLES, collect_audit_inputs, render_data_audit
 
 
@@ -429,7 +430,9 @@ def test_collect_audit_inputs(tmp_path):
     tmap = tmp_path / "ticker_map.yaml"
     tmap.write_text("renames:\n  - {from: FB, to: META, since: 2022-06-09}\n")
 
-    collect_audit_inputs(tmp_path / "news", prices, factors, res, ticker_map_path=tmap)
+    collect_audit_inputs(
+        tmp_path / "news", prices, factors, res, settings=load_settings(), ticker_map_path=tmap
+    )
 
     by_year = pd.read_csv(res / "news_by_year_source.csv")
     assert by_year.to_dict("records") == [
@@ -448,6 +451,9 @@ def test_collect_audit_inputs(tmp_path):
     assert set(mega["ticker"]) == {"MSFT", "AAPL", "AMZN", "META"}
     info = json.loads((res / "audit_inputs.json").read_text())
     assert info["price_files"] == {"n_files": 3, "n_lowercase_stems": 1}
+    assert {"commit", "config_hash", "written_at"} <= set(info["_meta"])
+    for name in ("news_by_year_source", "megacap_news_by_source", "member_price_availability"):
+        assert (res / f"{name}.csv.meta.json").is_file(), name
     assert info["factors"]["first_date"] == "2015-01-02"
     assert info["factors"]["n_rows"] == 2
     assert info["headline_ticker_pairs"] == [

@@ -157,6 +157,7 @@ def data_manifest() -> None:
 @data_app.command("ingest-news")
 def data_ingest_news() -> None:
     """Ingest FNSPID news CSVs into year-partitioned Parquet and save the ingest report."""
+    from nsa.artifacts import write_artifact
     from nsa.config import load_settings
     from nsa.data.news import ingest_news, manifest_download_date
 
@@ -172,8 +173,7 @@ def data_ingest_news() -> None:
         tmp_dir=settings.paths.interim / "duckdb_tmp",
         valid_to=manifest_download_date(settings.paths.raw),
     )
-    out = settings.paths.results / "ingest_news_report.json"
-    report.save(out)
+    write_artifact(asdict(report), settings.paths.results / "ingest_news_report.json", settings)
     typer.echo(json.dumps(asdict(report), indent=2))
     if report.rows_read and report.rows_rejected / report.rows_read > 0.005:
         typer.echo("WARNING: rejected rows exceed 0.5% of rows read; investigate.", err=True)
@@ -183,6 +183,7 @@ def data_ingest_news() -> None:
 @data_app.command("ingest-prices")
 def data_ingest_prices() -> None:
     """Ingest the FNSPID price ZIP into per-ticker Parquet and save the ingest report."""
+    from nsa.artifacts import write_artifact
     from nsa.config import load_settings
     from nsa.data.prices import ingest_fnspid_prices
 
@@ -191,7 +192,7 @@ def data_ingest_prices() -> None:
     if not zip_path.is_file():
         raise typer.BadParameter(f"missing input file: {zip_path}")
     report = ingest_fnspid_prices(zip_path, settings.paths.processed / "prices")
-    report.save(settings.paths.results / "ingest_prices_report.json")
+    write_artifact(asdict(report), settings.paths.results / "ingest_prices_report.json", settings)
     typer.echo(json.dumps(asdict(report), indent=2))
 
 
@@ -207,6 +208,7 @@ def _crosscheck(ctx: typer.Context, settings, stems: dict[str, str], out_name: s
 
     import pandas as pd
 
+    from nsa.artifacts import write_artifact
     from nsa.data import prices
     from nsa.data.loaders import load_prices, ticker_map
 
@@ -226,9 +228,7 @@ def _crosscheck(ctx: typer.Context, settings, stems: dict[str, str], out_name: s
     result = prices.compare_sources(fnspid, yf_prices)
     missing = sorted(set(sample) - set(result["ticker_raw"]))
     result = result.assign(n_sampled=len(sample), n_missing=len(missing))
-    out = settings.paths.results / out_name
-    out.parent.mkdir(parents=True, exist_ok=True)
-    result.to_csv(out, index=False)
+    write_artifact(result, settings.paths.results / out_name, settings)
     mean_corr = float(result["return_corr"].mean()) if len(result) else float("nan")
     n_nan_corr = int(result["return_corr"].isna().sum())
     typer.echo(f"sampled={len(sample)} compared={len(result)} missing_on_yfinance={missing}")
@@ -306,6 +306,7 @@ def data_crosscheck_members(
 def data_price_rejects() -> None:
     """Count rows rejected by price ingestion per ticker, year and reason (read-only rescan of
     the price ZIP); writes results/price_rejects.csv."""
+    from nsa.artifacts import write_artifact
     from nsa.config import load_settings
     from nsa.data.prices import price_rejects
 
@@ -314,9 +315,7 @@ def data_price_rejects() -> None:
     if not zip_path.is_file():
         raise typer.BadParameter(f"missing input file: {zip_path}")
     rej = price_rejects(zip_path)
-    out = settings.paths.results / "price_rejects.csv"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    rej.to_csv(out, index=False)
+    out = write_artifact(rej, settings.paths.results / "price_rejects.csv", settings)
     typer.echo(rej.groupby("reason")["n_rows"].sum().to_string())
     typer.echo(f"wrote {out}")
 
@@ -777,6 +776,7 @@ def data_unmatched_tickers() -> None:
     import duckdb
     import pandas as pd
 
+    from nsa.artifacts import write_artifact
     from nsa.config import load_settings
     from nsa.data import loaders
     from nsa.data.download import SP500_FILENAME
@@ -815,9 +815,7 @@ def data_unmatched_tickers() -> None:
         start=pd.Timestamp("2009-01-01").date(),
         end=settings.dates.data_end,
     )
-    out = settings.paths.results / "unmatched_tickers.csv"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    result.to_csv(out, index=False)
+    out = write_artifact(result, settings.paths.results / "unmatched_tickers.csv", settings)
     typer.echo(f"unmatched={len(result)} wrote {out}")
 
 
@@ -837,7 +835,7 @@ def data_ingest_factors() -> None:
     df = load_ff_daily(factors, mom)
     out = settings.paths.processed / "factors_daily.parquet"
     out.parent.mkdir(parents=True, exist_ok=True)
-    df.to_parquet(out)
+    df.to_parquet(out)  # not in results/: processed data
     typer.echo(
         f"rows={len(df)} range={df.index.min().date()}..{df.index.max().date()} "
         f"dropped_factors_only={df.attrs['dropped_factors_only']} "
@@ -850,6 +848,7 @@ def data_build_panel() -> None:
     """Build the daily news panel, member coverage and the go/no-go gate (news counts only)."""
     import pandas as pd
 
+    from nsa.artifacts import write_artifact
     from nsa.config import config_hash, load_settings
     from nsa.data.coverage import (
         build_news_daily,
@@ -885,7 +884,7 @@ def data_build_panel() -> None:
     report = {**news_daily.attrs["report"], "config_hash": config_hash(settings)}
     nd_path = settings.paths.processed / "news_daily.parquet"
     news_daily.attrs = {}
-    news_daily.to_parquet(nd_path, index=False)
+    news_daily.to_parquet(nd_path, index=False)  # not in results/: processed data
 
     study = sessions[sessions >= pd.Timestamp(dates.dev_start)]
     cov = coverage_table(news_daily, constituents, study, dates.holdout_start, ticker_map=tmap)
@@ -895,13 +894,13 @@ def data_build_panel() -> None:
     gate = evaluate_gate(cov, hold, **thresholds)
 
     res = settings.paths.results
-    res.mkdir(parents=True, exist_ok=True)
-    cov.to_parquet(res / "coverage.parquet", index=False)
-    hold.to_csv(res / "holdout_coverage.csv", index=False)
-    by_year.to_csv(res / "coverage_by_year.csv", index=False, float_format="%.4f")
+    write_artifact(cov.reset_index(drop=True), res / "coverage.parquet", settings)
+    write_artifact(hold, res / "holdout_coverage.csv", settings)
+    # Four decimals, as the table has always been published.
+    write_artifact(by_year.round(4), res / "coverage_by_year.csv", settings)
     gate_out = {**asdict(gate), "thresholds": thresholds, "config_hash": report["config_hash"]}
-    (res / "gate.json").write_text(json.dumps(gate_out, indent=2), encoding="utf-8")
-    (res / "build_panel_report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    write_artifact(gate_out, res / "gate.json", settings)
+    write_artifact(report, res / "build_panel_report.json", settings)
 
     typer.echo(json.dumps(report, indent=2))
     typer.echo(by_year.to_string(index=False))
@@ -934,6 +933,7 @@ def report_data_audit(
             paths.processed / "prices",
             paths.processed / "factors_daily.parquet",
             paths.results,
+            settings=settings,
             holdout_start=settings.dates.holdout_start,
         )
     commit = _git_commit(paths.root)  # "+dirty" when tracked code differs from HEAD

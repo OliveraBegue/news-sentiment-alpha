@@ -1,3 +1,4 @@
+import json
 import zipfile
 from datetime import date
 from pathlib import Path
@@ -164,9 +165,23 @@ def test_fetch_yfinance_one_ticker():
     assert len(df) > 5
 
 
-def test_cli_ingest_prices(price_zip: Path, tmp_path: Path, monkeypatch):
-    from types import SimpleNamespace
+def _real_settings(tmp_path: Path, raw: Path | None = None):
+    """Default settings with paths under ``tmp_path`` (proc/, res/; raw/ unless given)."""
+    from nsa.config import load_settings
 
+    s = load_settings()
+    paths = s.paths.model_copy(
+        update={
+            "root": tmp_path,
+            "raw": raw or tmp_path / "raw",
+            "processed": tmp_path / "proc",
+            "results": tmp_path / "res",
+        }
+    )
+    return s.model_copy(update={"paths": paths})
+
+
+def test_cli_ingest_prices(price_zip: Path, tmp_path: Path, monkeypatch):
     from typer.testing import CliRunner
 
     from nsa.cli import app
@@ -174,12 +189,13 @@ def test_cli_ingest_prices(price_zip: Path, tmp_path: Path, monkeypatch):
     raw = tmp_path / "raw"
     (raw / "fnspid" / "Stock_price").mkdir(parents=True)
     (raw / "fnspid" / "Stock_price" / "full_history.zip").write_bytes(price_zip.read_bytes())
-    paths = SimpleNamespace(raw=raw, processed=tmp_path / "proc", results=tmp_path / "res")
-    monkeypatch.setattr("nsa.config.load_settings", lambda: SimpleNamespace(paths=paths))
+    settings = _real_settings(tmp_path, raw=raw)
+    monkeypatch.setattr("nsa.config.load_settings", lambda: settings)
     result = CliRunner().invoke(app, ["data", "ingest-prices"])
     assert result.exit_code == 0, result.output
     assert (tmp_path / "proc" / "prices" / "AAPL.parquet").is_file()
-    assert (tmp_path / "res" / "ingest_prices_report.json").is_file()
+    report = json.loads((tmp_path / "res" / "ingest_prices_report.json").read_text())
+    assert report["tickers_written"] >= 1 and "_meta" in report
 
 
 def _zip_with(tmp_path: Path, members: dict[str, str]) -> Path:
@@ -222,8 +238,6 @@ def test_duplicate_date_with_nan_row_drops_both(tmp_path: Path):
 
 
 def _crosscheck_env(tmp_path: Path, monkeypatch, fetch, compare):
-    from types import SimpleNamespace
-
     proc = tmp_path / "proc" / "prices"
     proc.mkdir(parents=True)
     f = _frame("AAA", [100.0, 101.0, 102.0, 103.0])
@@ -231,10 +245,7 @@ def _crosscheck_env(tmp_path: Path, monkeypatch, fetch, compare):
     f.to_parquet(proc / "AAA.parquet", index=False)
     (tmp_path / "configs").mkdir()
     (tmp_path / "configs" / "ticker_map.yaml").write_text("renames: []\n")
-    settings = SimpleNamespace(
-        paths=SimpleNamespace(root=tmp_path, processed=tmp_path / "proc", results=tmp_path / "res"),
-        dates=SimpleNamespace(dev_start=date(2010, 1, 1), holdout_start=date(2022, 1, 1)),
-    )
+    settings = _real_settings(tmp_path)
     monkeypatch.setattr("nsa.config.load_settings", lambda: settings)
     monkeypatch.setattr("nsa.data.prices.fetch_yfinance", fetch)
     monkeypatch.setattr("nsa.data.prices.compare_sources", compare)

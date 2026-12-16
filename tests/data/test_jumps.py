@@ -275,6 +275,7 @@ def test_crosscheck_members_matches_by_canonical_id(tmp_path, monkeypatch):
     assert result.exit_code == 0, result.output
     out = pd.read_csv(root / "results" / "price_crosscheck_members.csv")
     assert sorted(out["ticker_raw"]) == ["AAA", "META"]
+    assert (root / "results" / "price_crosscheck_members.csv.meta.json").is_file()
 
 
 def test_fetch_reference_retries_symbols_alone_after_chunk_failure():

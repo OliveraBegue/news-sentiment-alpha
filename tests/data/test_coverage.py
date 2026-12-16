@@ -415,3 +415,8 @@ def test_build_panel_cli_writes_outputs(tmp_path, monkeypatch):
     assert list(pd.read_csv(res / "holdout_coverage.csv")["month"]) == ["2022-01", "2022-02"]
     assert (root / "data" / "processed" / "news_daily.parquet").is_file()
     assert "GATE: FAIL" in result.output
+    # Every results/ artifact carries provenance (write_artifact).
+    assert {"commit", "config_hash", "written_at"} <= set(gate["_meta"])
+    assert "_meta" in report
+    for name in ("coverage.parquet", "holdout_coverage.csv", "coverage_by_year.csv"):
+        assert (res / f"{name}.meta.json").is_file(), name

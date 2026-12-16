@@ -24,6 +24,8 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from nsa.artifacts import write_artifact
+from nsa.config import Settings
 from nsa.data.coverage import holdout_month_min_tickers
 from nsa.data.loaders import factor_calendar, news_query, price_files
 from nsa.data.universe import DEFAULT_TICKER_MAP, TickerMap
@@ -93,6 +95,7 @@ def collect_audit_inputs(
     factors_path: Path,
     results_dir: Path,
     *,
+    settings: Settings,
     ticker_map_path: Path = DEFAULT_TICKER_MAP,
     holdout_start: date = date(2022, 1, 1),
 ) -> None:
@@ -128,8 +131,7 @@ def collect_audit_inputs(
         "count(DISTINCT headline_hash) AS n_distinct_headlines "
         f"FROM {src} GROUP BY 1, 2 ORDER BY 1, 2"
     ).df()
-    results_dir.mkdir(parents=True, exist_ok=True)
-    by_year.to_csv(results_dir / "news_by_year_source.csv", index=False)
+    write_artifact(by_year, results_dir / "news_by_year_source.csv", settings)
 
     tmap = TickerMap.from_yaml(ticker_map_path)
     per_ticker["ticker"] = tmap.canonical_series(per_ticker["ticker_raw"])
@@ -143,7 +145,7 @@ def collect_audit_inputs(
         .astype("int64")
         .reset_index()
     )
-    mega.to_csv(results_dir / "megacap_news_by_source.csv", index=False)
+    write_artifact(mega, results_dir / "megacap_news_by_source.csv", settings)
 
     stems = sorted(price_files(Path(prices_dir)))
     priced = {tmap.canonical(s, date.min) for s in stems}
@@ -151,7 +153,7 @@ def collect_audit_inputs(
     members = pd.read_parquet(cov_path, columns=["ticker"])  # loader-exempt: results/
     avail = members.sort_values("ticker").reset_index(drop=True)
     avail["has_price_file"] = avail["ticker"].isin(priced).astype("int64")
-    avail.to_csv(results_dir / "member_price_availability.csv", index=False)
+    write_artifact(avail, results_dir / "member_price_availability.csv", settings)
 
     factor_dates, factor_cols = factor_calendar(factors_path)  # dates and names, no values
     info = {
@@ -183,9 +185,7 @@ def collect_audit_inputs(
             for r in ranges.itertuples()
         },
     }
-    (results_dir / "audit_inputs.json").write_text(
-        json.dumps(info, indent=2) + "\n", encoding="utf-8", newline="\n"
-    )
+    write_artifact(info, results_dir / "audit_inputs.json", settings)
 
 
 # --------------------------------------------------------------------------------------------
@@ -1167,4 +1167,4 @@ def render_data_audit(
 
     out_md = Path(out_md)
     out_md.parent.mkdir(parents=True, exist_ok=True)
-    out_md.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
+    out_md.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")  # not in results/
