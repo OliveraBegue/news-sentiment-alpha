@@ -6,6 +6,7 @@ import hashlib
 import json
 from datetime import date, time
 from pathlib import Path
+from typing import Literal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
@@ -78,6 +79,9 @@ class GateCfg(_StrictModel):
 class TextCfg(_StrictModel):
     finbert_repo: str = "ProsusAI/finbert"
     finbert_revision: str | None = None
+    # ONNX model used for scoring. fp32 is canonical; dynamic int8 fails the parity test against
+    # PyTorch fp32 (docs/data_notes.md, FinBERT) and is kept only as an option.
+    finbert_precision: Literal["fp32", "int8"] = "fp32"
     max_length: int = 64
     batch_size: int = 64
     lm_dictionary_sha256: str | None = None

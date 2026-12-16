@@ -1,10 +1,11 @@
-"""FinBERT ONNX export, int8 scorer and parity with PyTorch fp32.
+"""FinBERT ONNX export, scorer (fp32 canonical, int8 optional) and parity with PyTorch fp32.
 
 Fast tests use a tiny random BERT built in ``tmp_path`` (no network). The slow parity test uses
 the pinned ProsusAI/finbert revision and development headlines from ``data/processed``.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -159,29 +160,110 @@ def test_benchmark_reports_rate(tiny):
     assert out["batch_size"] == 2 and out["sort_by_length"] is True
 
 
-@pytest.mark.slow
-def test_onnx_int8_parity():
-    """int8 ONNX vs PyTorch fp32 on 5,000 development headlines (seed 2026).
+def test_length_sorted_batches_keep_input_order(tiny):
+    """A permuted input comes back permuted the same way, each score unchanged (1e-5)."""
+    titles = TITLES * 3
+    fp32 = finbert.fp32_path(tiny["int8"])
+    srt = finbert.FinBertScorer(fp32, tiny["tok"], batch_size=4, sort_by_length=True)
+    base = srt.score(titles)
+    perm = np.random.default_rng(0).permutation(len(titles))
+    np.testing.assert_allclose(srt.score([titles[i] for i in perm]), base[perm], atol=1e-5)
 
-    Thresholds (plan, Review Focus 3): p99 of |delta(p_pos - p_neg)| < 0.02 and Pearson
-    correlation > 0.99.
-    """
+
+def _fake_settings(root: Path, precision: str = "fp32"):
+    text = SimpleNamespace(
+        finbert_repo="x/finbert",
+        finbert_revision="0123456789abcdef",
+        finbert_precision=precision,
+        max_length=64,
+    )
+    return SimpleNamespace(text=text, paths=SimpleNamespace(interim=root))
+
+
+@pytest.mark.parametrize("precision", ["fp32", "int8"])
+def test_ensure_onnx_returns_configured_precision(tmp_path, monkeypatch, precision):
+    settings = _fake_settings(tmp_path, precision)
+    fp32, int8 = finbert.onnx_paths(finbert.models_dir(settings), "0123456789abcdef")
+    calls = []
+
+    def fake_export(repo, revision, out_dir, *, max_length=64):
+        calls.append(revision)
+        Path(out_dir).mkdir(parents=True, exist_ok=True)
+        fp32.write_bytes(b"")
+        int8.write_bytes(b"")
+        return int8
+
+    monkeypatch.setattr(finbert, "export_onnx", fake_export)
+    expected = fp32 if precision == "fp32" else int8
+    assert finbert.ensure_onnx(settings) == expected
+    assert finbert.ensure_onnx(settings) == expected  # second call reuses the files
+    assert calls == ["0123456789abcdef"]
+    other = "int8" if precision == "fp32" else "fp32"
+    assert finbert.ensure_onnx(settings, precision=other) == (int8 if other == "int8" else fp32)
+    with pytest.raises(ValueError, match="precision"):
+        finbert.ensure_onnx(settings, precision="fp16")
+
+
+def _real_parity(precision: str) -> dict:
+    """ONNX ``precision`` vs PyTorch fp32 on 5,000 development headlines (seed 2026)."""
     from nsa.config import load_settings
 
     settings = load_settings()
     cfg = settings.text
     titles = finbert.sample_dev_titles(settings, 5000, seed=2026)
     assert len(titles) == 5000
-    int8 = finbert.ensure_onnx(settings)
+    model = finbert.ensure_onnx(settings, precision=precision)
     tok = finbert.load_tokenizer(cfg.finbert_repo, cfg.finbert_revision)
-    scorer = finbert.FinBertScorer(int8, tok, max_length=cfg.max_length)
+    scorer = finbert.FinBertScorer(model, tok, max_length=cfg.max_length)
     ref = finbert.torch_probs(
         cfg.finbert_repo, cfg.finbert_revision, titles, max_length=cfg.max_length
     )
     stats = finbert.parity_stats(scorer.score(titles), ref, scorer.labels)
-    print(stats)
+    print(precision, stats)
+    return stats
+
+
+@pytest.mark.slow
+def test_onnx_fp32_parity():
+    """Canonical scorer (ONNX fp32, length-sorted batches) vs PyTorch fp32.
+
+    Thresholds (plan, Review Focus 3): p99 of |delta(p_pos - p_neg)| < 0.02 and Pearson
+    correlation > 0.99.
+    """
+    stats = _real_parity("fp32")
     assert stats["p99_abs_diff"] < 0.02
     assert stats["pearson"] > 0.99
+
+
+@pytest.mark.slow
+@pytest.mark.xfail(
+    strict=True,
+    reason="dynamic int8 fails parity (2026-12-04: p99 |delta| 0.89, Pearson 0.887); "
+    "rejected, see docs/data_notes.md FinBERT",
+)
+def test_onnx_int8_parity():
+    """Records that dynamic int8 ONNX fails the same thresholds (kept as an option only)."""
+    stats = _real_parity("int8")
+    assert stats["p99_abs_diff"] < 0.02
+    assert stats["pearson"] > 0.99
+
+
+@pytest.mark.slow
+def test_length_sorted_batches_real_model():
+    """Length-sorted batching on the real fp32 model: same scores, input order, within 1e-5."""
+    from nsa.config import load_settings
+
+    settings = load_settings()
+    cfg = settings.text
+    titles = finbert.sample_dev_titles(settings, 300, seed=7)
+    model = finbert.ensure_onnx(settings, precision="fp32")
+    tok = finbert.load_tokenizer(cfg.finbert_repo, cfg.finbert_revision)
+    kw = {"max_length": cfg.max_length, "batch_size": 32, "threads": 4}
+    plain = finbert.FinBertScorer(model, tok, sort_by_length=False, **kw).score(titles)
+    srt = finbert.FinBertScorer(model, tok, sort_by_length=True, **kw).score(titles)
+    np.testing.assert_allclose(srt, plain, atol=1e-5)
+    alone = finbert.FinBertScorer(model, tok, max_length=cfg.max_length, batch_size=1)
+    np.testing.assert_allclose(srt[:40], alone.score(titles[:40]), atol=1e-5)
 
 
 @pytest.mark.parametrize(
@@ -204,3 +286,24 @@ def test_cli_benchmark_rejects_bad_lists(opt, monkeypatch):
     monkeypatch.setattr(finbert, "sample_dev_titles", boom)
     result = CliRunner().invoke(app, ["text", "benchmark", *opt])
     assert result.exit_code == 2
+
+
+def test_cli_benchmark_defaults_to_configured_precision(monkeypatch):
+    from typer.testing import CliRunner
+
+    from nsa.cli import app
+
+    seen = []
+
+    class Stop(Exception):
+        pass
+
+    def fake_ensure(settings, precision=None):
+        seen.append(precision)
+        raise Stop
+
+    monkeypatch.setattr(finbert, "sample_dev_titles", lambda *a, **k: ["x"])
+    monkeypatch.setattr(finbert, "ensure_onnx", fake_ensure)
+    result = CliRunner().invoke(app, ["text", "benchmark", "--n", "1"])
+    assert isinstance(result.exception, Stop)
+    assert seen == ["fp32"]

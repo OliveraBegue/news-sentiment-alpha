@@ -1,10 +1,12 @@
-"""FinBERT headline sentiment on CPU: ONNX export, dynamic int8 quantization and scoring.
+"""FinBERT headline sentiment on CPU: ONNX export and scoring.
 
 ``export_onnx`` traces the Hugging Face classifier (pinned revision) to ONNX with dynamic batch
-and sequence axes, then quantizes the weights to int8 with
-``onnxruntime.quantization.quantize_dynamic``. Both files carry the model's label order (read
-from ``config.id2label``, never assumed) in their ONNX metadata, and :class:`FinBertScorer`
-reads it from there. Probabilities come out in that order; the headline score is
+and sequence axes, then also writes a dynamic-int8 copy with
+``onnxruntime.quantization.quantize_dynamic``. The canonical scorer is the fp32 model with
+length-sorted batches (``text.finbert_precision: fp32``): it matches PyTorch fp32, while the
+int8 copy fails the parity test and is kept only as an option (docs/data_notes.md, FinBERT).
+Both files carry the model's label order (read from ``config.id2label``, never assumed) in
+their ONNX metadata, and :class:`FinBertScorer` reads it from there. Probabilities come out in that order; the headline score is
 ``p_pos - p_neg`` (:func:`polarity`).
 
 Model files go to ``data/interim/models/`` (ignored by git), named by revision.
@@ -165,17 +167,28 @@ def models_dir(settings: Settings) -> Path:
     return settings.paths.interim / "models"
 
 
-def ensure_onnx(settings: Settings) -> Path:
-    """int8 model of the configured repo and revision; exported first if missing."""
+PRECISIONS = ("fp32", "int8")
+
+
+def ensure_onnx(settings: Settings, precision: str | None = None) -> Path:
+    """ONNX model of the configured repo and revision at ``precision`` (default
+    ``text.finbert_precision``, canonically fp32); both files are exported first if missing.
+
+    int8 (dynamic quantization) fails the parity test against PyTorch fp32 and is kept only as
+    an option (docs/data_notes.md, FinBERT).
+    """
     cfg = settings.text
+    precision = precision or cfg.finbert_precision
+    if precision not in PRECISIONS:
+        raise ValueError(f"precision must be one of {PRECISIONS}, got {precision!r}")
     if not cfg.finbert_revision:
         raise ValueError("text.finbert_revision is not set in the config")
     fp32, int8 = onnx_paths(models_dir(settings), cfg.finbert_revision)
     if not (fp32.exists() and int8.exists()):
-        return export_onnx(
+        export_onnx(
             cfg.finbert_repo, cfg.finbert_revision, models_dir(settings), max_length=cfg.max_length
         )
-    return int8
+    return fp32 if precision == "fp32" else int8
 
 
 def load_tokenizer(repo: str, revision: str | None = None):

@@ -40,6 +40,8 @@ def test_defaults_match_spec():
     assert s.text.repeated_headline_max_tickers == 1
     assert s.text.repeated_headline_rescue_max == 3
     assert s.text.repeated_headline_rescue is True
+    assert s.text.finbert_precision == "fp32"
+    assert s.text.finbert_revision.startswith("0bc2ac10dda6")
 
 
 def test_paths_resolve_against_repo_root():
@@ -161,3 +163,12 @@ def test_vendor_splice_dates_configured_and_hashed():
         update={"prices": s.prices.model_copy(update={"vendor_splice_dates": []})}
     )
     assert config_hash(s) != config_hash(changed)
+
+
+def test_finbert_precision_rejects_unknown(tmp_path):
+    path = _write_config(tmp_path)
+    cfg = yaml.safe_load(path.read_text())
+    cfg["text"]["finbert_precision"] = "fp16"
+    path.write_text(yaml.safe_dump(cfg))
+    with pytest.raises(ValidationError):
+        load_settings(path)

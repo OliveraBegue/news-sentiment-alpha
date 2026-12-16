@@ -1024,6 +1024,7 @@ def text_export_finbert(
 ) -> None:
     """Export FinBERT (text.finbert_repo at text.finbert_revision) to ONNX fp32 and int8.
 
+    fp32 is the canonical scoring model; int8 fails parity and is kept only as an option.
     Writes data/interim/models/finbert-<revision[:12]>-{fp32,int8}.onnx (ignored by git).
     """
     from nsa.config import load_settings
@@ -1064,8 +1065,11 @@ def text_benchmark(
     batch_sizes: Annotated[str, typer.Option(help="Comma-separated batch sizes.")] = "32,64,128",
     seed: Annotated[int, typer.Option(help="Sampling seed.")] = 2026,
     precision: Annotated[
-        str, typer.Option(help="Comma-separated ONNX models to time: int8, fp32.")
-    ] = "int8",
+        str | None,
+        typer.Option(
+            help="Comma-separated ONNX models to time: fp32, int8 (default text.finbert_precision)."
+        ),
+    ] = None,
 ) -> None:
     """Time the ONNX FinBERT scorer on n development headlines (no prices or returns).
 
@@ -1082,12 +1086,13 @@ def text_benchmark(
     cfg = settings.text
     thread_list = _int_list(threads, "--threads")
     batch_list = _int_list(batch_sizes, "--batch-sizes")
+    if precision is None:
+        precision = cfg.finbert_precision
     precisions = [p.strip() for p in precision.split(",") if p.strip()]
     if not precisions or set(precisions) - {"int8", "fp32"}:
         raise typer.BadParameter(f"--precision takes int8 and/or fp32, got {precision!r}")
     titles = finbert.sample_dev_titles(settings, n, seed=seed)
-    int8 = finbert.ensure_onnx(settings)
-    models = {"int8": int8, "fp32": finbert.fp32_path(int8)}
+    models = {prec: finbert.ensure_onnx(settings, precision=prec) for prec in precisions}
     tok = finbert.load_tokenizer(cfg.finbert_repo, cfg.finbert_revision)
     rows = []
     for prec in precisions:
