@@ -150,11 +150,15 @@ class FinBertCacheScorer:
         return out
 
 
-def build_scorer(settings: Settings, method: str, *, threads: int = 8, batch_size: int = 128):
+def build_scorer(
+    settings: Settings, method: str, *, threads: int = 8, batch_size: int | None = None
+):
     """The canonical scorer of ``method``: LM from the pinned dictionary, or FinBERT ONNX fp32
-    (``text.finbert_precision``) with length-sorted batches. Built once per run."""
+    (``text.finbert_precision``) with length-sorted batches of ``batch_size`` (default
+    ``text.batch_size``). Built once per run."""
     _check_method(method)
     cfg = settings.text
+    batch_size = batch_size or cfg.batch_size
     if method == "lm":
         from nsa.data.download import LM_FILENAME
         from nsa.text.finbert import _sha256
@@ -210,24 +214,36 @@ SCOPE_VARIANTS = ("rule", "max3", "nofilter")
 ROW_COLUMNS = ["headline_hash", "ticker", "session", "source_file", "ts_source", "ticker_raw"]
 
 
+def load_members(settings: Settings) -> pd.DataFrame:
+    """``session, ticker``: one row per canonical S&P 500 member on each NYSE session of
+    ``[dates.dev_start, dates.data_end]`` (constituents file; no prices)."""
+    from nsa.data import loaders
+    from nsa.data.coverage import membership_panel, panel_sessions
+    from nsa.data.universe import load_constituents
+
+    sessions = panel_sessions(settings.dates.dev_start, settings.dates.data_end)
+    members = membership_panel(
+        load_constituents(loaders.constituents_path(settings)),
+        sessions,
+        loaders.ticker_map(settings),
+    )
+    members = members[members["session"] >= pd.Timestamp(settings.dates.dev_start)]
+    return members.reset_index(drop=True)
+
+
 def load_scope_keyed(settings: Settings) -> tuple[pd.DataFrame, set[str]]:
     """All keyed headline rows (via ``nsa.data.loaders``; ``session`` and canonical ``ticker``
     over ``[dates.dev_start, dates.data_end]``, titles included) and the ticker universe
     (members over that window plus FAANG). Headlines only: no prices or returns."""
     from nsa.data import loaders
-    from nsa.data.coverage import membership_panel, panel_sessions
-    from nsa.data.universe import load_constituents
+    from nsa.data.coverage import panel_sessions
     from nsa.text import repeats
 
     tmap = loaders.ticker_map(settings)
     sessions = panel_sessions(settings.dates.dev_start, settings.dates.data_end)
     columns = [*repeats.NEWS_COLUMNS, "title", "title_norm"]
     keyed = repeats.load_keyed_news(settings, sessions=sessions, ticker_map=tmap, columns=columns)
-    members = membership_panel(
-        load_constituents(loaders.constituents_path(settings)), sessions, tmap
-    )
-    members = members[members["session"] >= pd.Timestamp(settings.dates.dev_start)]
-    return keyed, scope_universe(members)
+    return keyed, scope_universe(load_members(settings))
 
 
 def scope_rows(

@@ -18,6 +18,18 @@ the counts of headlines with ``score > 0`` / ``< 0`` (the TFG formula; NaN, neve
 ``window`` (60) news sessions of the same ticker and method, strictly before the session, with
 at least ``min_obs`` (10) of them, sample std (ddof=1); NaN with too little history or a zero
 std (those rows are counted).
+
+Universe flags: ``is_member`` is True when the ticker was an S&P 500 member on that session
+(constituents file, :func:`nsa.data.coverage.membership_panel`); ``is_faang`` marks the five
+FAANG names. The panel keeps every ticker of the scoring universe (members at some session of
+the study window, plus FAANG), so a reused symbol carries another company's news outside its
+membership (WTW before 2022 is Weight Watchers): **Plans 3 and 4 must filter on is_member**
+(``is_member | is_faang`` for the FAANG study).
+
+Ticker reuse: headline rows that fall inside a foreign listing segment of the ticker's price
+file (an unrelated earlier company on the same symbol, ``results/listing_segments.csv``; a run
+of consecutive foreign segments counts as one span, gaps included) are dropped before the
+panel is built, so they feed no ``abn_score`` baseline. Counts per ticker are reported.
 """
 
 from __future__ import annotations
@@ -37,6 +49,8 @@ PANEL_COLUMNS = [
     "session",
     "ticker",
     "method",
+    "is_member",
+    "is_faang",
     "n_headlines",
     "mean_score",
     "sum_score",
@@ -103,6 +117,61 @@ def abnormal_score(
     return out
 
 
+def add_membership(panel: pd.DataFrame, members: pd.DataFrame) -> pd.DataFrame:
+    """Copy of ``panel`` with ``is_member`` ((session, ticker) in ``members``, one row per
+    canonical member session) and ``is_faang`` (ticker in :data:`nsa.data.universe.FAANG`)."""
+    from nsa.data.universe import FAANG
+
+    out = panel.copy()
+    keys = pd.MultiIndex.from_arrays(
+        [members["session"].astype("datetime64[ns]"), members["ticker"].astype(str)]
+    )
+    here = pd.MultiIndex.from_arrays(
+        [out["session"].astype("datetime64[ns]"), out["ticker"].astype(str)]
+    )
+    out["is_member"] = here.isin(keys).astype(bool)
+    out["is_faang"] = out["ticker"].isin(FAANG).astype(bool)
+    return out
+
+
+def foreign_spans(segments: pd.DataFrame) -> pd.DataFrame:
+    """``ticker, start, end`` per run of consecutive foreign segments of one file
+    (``segments`` as ``results/listing_segments.csv``: ``ticker, ticker_raw, segment_id, start,
+    end, foreign``). A run spans from its first segment's start to its last segment's end."""
+    seg = segments.sort_values(["ticker_raw", "segment_id"], kind="stable").reset_index(drop=True)
+    foreign = seg["foreign"].astype(bool)
+    run = (foreign != foreign.groupby(seg["ticker_raw"]).shift(1)).cumsum()
+    spans = (
+        seg[foreign]
+        .groupby([seg.loc[foreign, "ticker_raw"], run[foreign]], sort=True)
+        .agg(ticker=("ticker", "first"), start=("start", "min"), end=("end", "max"))
+        .reset_index(drop=True)
+    )
+    spans["start"] = pd.to_datetime(spans["start"]).astype("datetime64[ns]")
+    spans["end"] = pd.to_datetime(spans["end"]).astype("datetime64[ns]")
+    return spans[["ticker", "start", "end"]]
+
+
+def drop_foreign_segments(rows: pd.DataFrame, segments: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
+    """Drop the rows (``ticker``, ``session``) inside a :func:`foreign_spans` span of their
+    ticker. Returns the rows kept and ``rows_dropped``, ``by_ticker`` (rows dropped per
+    ticker) and ``spans`` (the spans applied)."""
+    spans = foreign_spans(segments)
+    drop = pd.Series(False, index=rows.index)
+    for span in spans.itertuples(index=False):
+        drop |= (rows["ticker"] == span.ticker) & rows["session"].between(span.start, span.end)
+    counts = rows.loc[drop, "ticker"].value_counts().sort_index()
+    stats = {
+        "rows_dropped": int(drop.sum()),
+        "by_ticker": {str(t): int(n) for t, n in counts.items()},
+        "spans": [
+            {"ticker": str(r.ticker), "start": str(r.start.date()), "end": str(r.end.date())}
+            for r in spans.itertuples(index=False)
+        ],
+    }
+    return rows[~drop], stats
+
+
 def dedupe_rows(rows: pd.DataFrame, keys: list[str]) -> tuple[pd.DataFrame, int]:
     """One row per ``keys``; returns the rows and the number dropped."""
     kept = rows.drop_duplicates(keys)
@@ -113,6 +182,7 @@ def daily_panel(
     rows: pd.DataFrame,
     scores: pd.DataFrame,
     *,
+    members: pd.DataFrame,
     by_source: bool = False,
     window: int = WINDOW,
     min_obs: int = MIN_OBS,
@@ -120,6 +190,7 @@ def daily_panel(
     """Aggregate ``rows`` (``headline_hash, ticker, session, source_file``) with long
     ``scores`` (``headline_hash, method, score``) into the panel.
 
+    ``members`` (``session, ticker`` member rows) sets ``is_member`` (:func:`add_membership`).
     ``by_source`` keeps sources apart (a ``source_file`` first column; abn_score per source).
     Returns the panel and stats: ``rows_in, duplicates_dropped``, ``missing_scores`` per method
     (deduplicated rows whose hash has no score in that method, for every method of ``METHODS``:
@@ -161,6 +232,7 @@ def daily_panel(
         "n_rows": {m: int(v) for m, v in agg.groupby("method")["n_headlines"].size().items()},
         "abn_sd_zero": {m: int(v) for m, v in agg.groupby("method")["abn_sd_zero"].sum().items()},
     }
+    agg = add_membership(agg, members)
     columns = (["source_file"] if by_source else []) + PANEL_COLUMNS
     panel = agg.sort_values(
         [*(["source_file"] if by_source else []), "method", "ticker", "session"], kind="stable"
@@ -295,7 +367,10 @@ def build_sentiment(
     keyed, universe = scoring.load_scope_keyed(settings)
     log(f"keyed rows {len(keyed):,}, universe {len(universe):,} ({time.perf_counter() - t0:.0f} s)")
     rows = scoring.scope_rows(settings, keyed, universe)
+    fingerprints = score_fingerprints(settings)
     scores = score_table(settings)
+    members = scoring.load_members(settings)
+    segments = loaders.load_listing_segments(settings)
     log(f"scope rows {len(rows):,}; scores {len(scores):,} ({time.perf_counter() - t0:.0f} s)")
     report: dict = {
         "window": WINDOW,
@@ -303,6 +378,7 @@ def build_sentiment(
         "sd_zero_tolerance": SD_ZERO,
         "scope_rows": int(len(rows)),
         "scope_hashes": int(rows["headline_hash"].nunique()),
+        "score_fingerprints": fingerprints,
     }
     if variant_counts:
         cached = set(
@@ -321,12 +397,16 @@ def build_sentiment(
         shifted, n_shifted = shift_nasdaq_dateonly(rows, settings, sessions, tmap)
         n_lost = int(shifted["session"].isna().sum())
         shifted = shifted[shifted["session"].notna()]
-        panel, stats = daily_panel(shifted, scores)
+        # Foreign spans are judged on the shifted sessions.
+        shifted, report["foreign_segments"] = drop_foreign_segments(shifted, segments)
+        panel, stats = daily_panel(shifted, scores, members=members)
         report["shift"] = {"rows_shifted": n_shifted, "rows_past_last_session": n_lost, **stats}
         write_artifact(panel, loaders.sentiment_path(settings, "shift"), settings)
         log(f"shift panel {len(panel):,} rows ({time.perf_counter() - t0:.0f} s)")
         return report
-    panel, stats = daily_panel(rows, scores)
+    rows, report["foreign_segments"] = drop_foreign_segments(rows, segments)
+    log(f"foreign-segment rows dropped: {report['foreign_segments']['rows_dropped']:,}")
+    panel, stats = daily_panel(rows, scores, members=members)
     report["canonical"] = stats
     # Shares describe development sessions only: no holdout-year statistics in results/.
     dev = guard.truncate(panel, "session")
@@ -335,6 +415,9 @@ def build_sentiment(
     }
     report["canonical"]["share_polarity_nan_dev"] = {
         m: float(g.isna().mean()) for m, g in dev.groupby("method")["polarity_tfg"]
+    }
+    report["canonical"]["share_member_dev"] = {
+        m: float(g.mean()) for m, g in dev.groupby("method")["is_member"]
     }
     del dev
     report["canonical"]["n_tickers"] = int(panel["ticker"].nunique())
@@ -348,7 +431,7 @@ def build_sentiment(
     summary = summary_table(panel, guard)
     write_artifact(summary, settings.paths.results / "sentiment_panel_summary.csv", settings)
     del panel
-    by_src, src_stats = daily_panel(rows, scores, by_source=True)
+    by_src, src_stats = daily_panel(rows, scores, members=members, by_source=True)
     report["by_source"] = src_stats
     report["by_source"]["n_rows_by_source"] = {
         str(k): int(v) for k, v in by_src.groupby("source_file").size().items()
@@ -362,9 +445,12 @@ __all__ = [
     "METHODS",
     "PANEL_COLUMNS",
     "abnormal_score",
+    "add_membership",
     "build_sentiment",
     "daily_panel",
+    "drop_foreign_segments",
     "extra_hashes",
+    "foreign_spans",
     "score_fingerprints",
     "score_table",
     "shift_nasdaq_dateonly",

@@ -135,7 +135,7 @@ def test_gate_defaults():
     assert s.gate.min_holdout_months == 18
     assert s.text.finbert_repo == "ProsusAI/finbert"
     assert s.text.max_length == 64
-    assert s.text.batch_size == 64
+    assert s.text.batch_size == 128  # benchmarked FinBERT batch (Task 9)
     assert s.text.finbert_revision == "0bc2ac10dda6929bcb1f77ccc43c7ec5c424f031"
     assert s.text.lm_dictionary_sha256 == (
         "e2d1328682bab7d2187684fb9f5420bb730401c9eefc00daf835edd203f4859d"
@@ -172,3 +172,13 @@ def test_finbert_precision_rejects_unknown(tmp_path):
     path.write_text(yaml.safe_dump(cfg))
     with pytest.raises(ValidationError):
         load_settings(path)
+
+
+def test_finbert_batch_size_defaults_come_from_config():
+    import inspect
+
+    from nsa.cli import text_score
+    from nsa.text import scoring
+
+    assert inspect.signature(scoring.build_scorer).parameters["batch_size"].default is None
+    assert inspect.signature(text_score).parameters["batch_size"].default is None

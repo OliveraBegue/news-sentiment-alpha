@@ -83,7 +83,8 @@ class TextCfg(_StrictModel):
     # PyTorch fp32 (docs/data_notes.md, FinBERT) and is kept only as an option.
     finbert_precision: Literal["fp32", "int8"] = "fp32"
     max_length: int = 64
-    batch_size: int = 64
+    # FinBERT batch size of `nsa text score` (best measured throughput, Task 9 benchmark).
+    batch_size: int = 128
     lm_dictionary_sha256: str | None = None
     repeated_headline_max_tickers: int = 1
     repeated_headline_rescue_max: int = 3

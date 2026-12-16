@@ -371,15 +371,21 @@ def _members_plus_faang(settings) -> list[str]:
 
 @data_app.command("listing-segments")
 def data_listing_segments(ctx: typer.Context) -> None:
-    """Listing segments (split at gaps of more than 20 missed sessions) of every development
-    member's price file plus FAANG, pre-holdout only; foreign segments are an unrelated earlier
-    company using the same symbol. Writes results/listing_segments.csv."""
+    """Listing segments (split at gaps of more than 20 missed sessions) of the price files of the
+    scoring universe (S&P 500 members at some session from dates.dev_start to dates.data_end,
+    plus FAANG), pre-holdout rows only; foreign segments are an unrelated earlier company using
+    the same symbol. Writes results/listing_segments.csv (read by build-sentiment)."""
+    from datetime import date
+
     from nsa.artifacts import write_artifact
     from nsa.config import load_settings
-    from nsa.data.loaders import load_returns, segment_table
+    from nsa.data.loaders import load_returns, price_files, prices_dir, segment_table, ticker_map
+    from nsa.text.scoring import load_members, scope_universe
 
     settings = load_settings()
-    tickers = _members_plus_faang(settings)
+    tmap = ticker_map(settings)
+    priced = {tmap.canonical(stem, date.min) for stem in price_files(prices_dir(settings))}
+    tickers = sorted(scope_universe(load_members(settings)) & priced)
     guard = _holdout_guard(ctx, settings, truncate=True)
     rets = load_returns(
         tickers,
@@ -389,7 +395,7 @@ def data_listing_segments(ctx: typer.Context) -> None:
         exclude_foreign_segments=False,
         exclude_jump_flags=False,
     )
-    seg = segment_table(rets, settings)
+    seg = segment_table(rets, settings, cut_at_holdout=True)  # rows stop at the holdout
     seg = seg.assign(start=seg["start"].dt.date, end=seg["end"].dt.date)
     path = write_artifact(seg, settings.paths.results / "listing_segments.csv", settings)
     foreign = seg[seg["foreign"]]
@@ -1169,7 +1175,9 @@ def text_score(
         int | None, typer.Option(help="Headlines per cache part (default: lm 100k, finbert 16k).")
     ] = None,
     threads: Annotated[int, typer.Option(help="onnxruntime threads (FinBERT).")] = 8,
-    batch_size: Annotated[int, typer.Option(help="FinBERT batch size.")] = 128,
+    batch_size: Annotated[
+        int | None, typer.Option(help="FinBERT batch size (default: text.batch_size).")
+    ] = None,
 ) -> None:
     """Score in-scope headlines into the resumable cache data/interim/scores/<method>/.
 
@@ -1216,6 +1224,7 @@ def text_score(
     path = settings.paths.results / "scoring_report.json"
     previous = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
     report = {k: v for k, v in previous.get("methods", {}).items() if k not in methods}
+    batch_size = batch_size or settings.text.batch_size
     for m in methods:
         scorer = scoring.build_scorer(settings, m, threads=threads, batch_size=batch_size)
         rep = scoring.score_headlines(

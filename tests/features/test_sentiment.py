@@ -44,6 +44,16 @@ def _rows(records: list[tuple[str, str, str, str]]) -> pd.DataFrame:
     return df
 
 
+NOBODY = pd.DataFrame(
+    {"session": pd.Series(dtype="datetime64[ns]"), "ticker": pd.Series(dtype=str)}
+)
+
+
+def _panel(rows: pd.DataFrame, scores: pd.DataFrame, **kw):
+    """daily_panel with no member rows (is_member False everywhere)."""
+    return sentiment.daily_panel(rows, scores, members=NOBODY, **kw)
+
+
 def _scores(mapping: dict[str, float], method: str = "lm") -> pd.DataFrame:
     return pd.DataFrame(
         {"headline_hash": list(mapping), "method": method, "score": list(mapping.values())}
@@ -169,7 +179,7 @@ def test_panel_aggregates_and_counts_duplicates_once():
         ]
     )
     scores = _scores({"h1": 0.5, "h2": -1.0, "h3": 0.0, "h4": 1.0})
-    panel, stats = sentiment.daily_panel(rows, scores)
+    panel, stats = _panel(rows, scores)
     assert stats["duplicates_dropped"] == 2
     # No lm_headline / finbert scores at all: every deduplicated row (5) is missing there.
     assert stats["missing_scores"] == {"lm": 0, "lm_headline": 5, "finbert": 5}
@@ -186,7 +196,7 @@ def test_panel_aggregates_and_counts_duplicates_once():
 def test_panel_long_by_method_and_missing_scores():
     rows = _rows([("h1", "AAA", "2015-03-02", ALL_EXT), ("hx", "AAA", "2015-03-02", ALL_EXT)])
     scores = pd.concat([_scores({"h1": 1.0}), _scores({"h1": -0.3}, "finbert")])
-    panel, stats = sentiment.daily_panel(rows, scores)
+    panel, stats = _panel(rows, scores)
     assert sorted(panel["method"]) == ["finbert", "lm"]
     assert stats["missing_scores"] == {"lm": 1, "lm_headline": 2, "finbert": 1}
     assert (panel["n_headlines"] == 1).all()
@@ -196,7 +206,7 @@ def test_missing_scores_counted_per_method():
     rows = _rows([("h1", "AAA", "2015-03-02", ALL_EXT), ("h2", "AAA", "2015-03-02", ALL_EXT)])
     # h2 has an LM score but no FinBERT score: visible in the finbert count only.
     scores = pd.concat([_scores({"h1": 1.0, "h2": 0.0}), _scores({"h1": -0.3}, "finbert")])
-    panel, stats = sentiment.daily_panel(rows, scores)
+    panel, stats = _panel(rows, scores)
     assert stats["missing_scores"] == {"lm": 0, "lm_headline": 2, "finbert": 1}
     assert panel.set_index("method")["n_headlines"].to_dict() == {"finbert": 1, "lm": 2}
 
@@ -209,7 +219,7 @@ def test_by_source_panel_keeps_sources_apart():
             ("h2", "AAA", "2015-03-02", NASDAQ),
         ]
     )
-    panel, stats = sentiment.daily_panel(rows, _scores({"h1": 1.0, "h2": -1.0}), by_source=True)
+    panel, stats = _panel(rows, _scores({"h1": 1.0, "h2": -1.0}), by_source=True)
     assert stats["duplicates_dropped"] == 0
     got = panel.set_index("source_file")["n_headlines"].to_dict()
     assert got == {ALL_EXT: 1, NASDAQ: 2}
@@ -230,7 +240,7 @@ def test_session_is_next_after_stamp(tmap):
         }
     )
     keyed = key_news(news, settings_, SESSIONS, tmap)
-    panel, _ = sentiment.daily_panel(
+    panel, _ = _panel(
         keyed[["headline_hash", "ticker", "session", "source_file"]],
         _scores({"h1": 1.0, "h2": 0.0, "h3": -1.0}),
     )
@@ -274,7 +284,7 @@ def test_summary_has_no_return_columns(tmp_path):
         [("h1", "AAA", "2015-03-02", ALL_EXT), ("h2", "AAA", "2016-03-02", ALL_EXT)]
         + [("h3", "BBB", "2016-03-02", ALL_EXT)]
     )
-    panel, _ = sentiment.daily_panel(rows, _scores({"h1": 1.0, "h2": -1.0, "h3": 0.5}))
+    panel, _ = _panel(rows, _scores({"h1": 1.0, "h2": -1.0, "h3": 0.5}))
     summary = sentiment.summary_table(panel, _guard(tmp_path, date(2022, 1, 1)))
     assert list(summary.columns) == [
         "method",
@@ -295,7 +305,7 @@ def test_summary_covers_development_sessions_only(tmp_path):
         [("h1", "AAA", "2015-03-02", ALL_EXT), ("h2", "AAA", "2016-03-02", ALL_EXT)]
         + [("h3", "AAA", "2016-12-30", ALL_EXT)]
     )
-    panel, _ = sentiment.daily_panel(rows, _scores({"h1": 1.0, "h2": -1.0, "h3": 0.5}))
+    panel, _ = _panel(rows, _scores({"h1": 1.0, "h2": -1.0, "h3": 0.5}))
     summary = sentiment.summary_table(panel, _guard(tmp_path, date(2016, 1, 1)))
     assert summary["year"].tolist() == [2015]
     assert summary["n_ticker_sessions"].tolist() == [1]
@@ -303,29 +313,19 @@ def test_summary_covers_development_sessions_only(tmp_path):
 
 def test_build_sentiment_reads_no_prices_or_returns(tmp_path, monkeypatch):
     from nsa.data import loaders
-    from nsa.text import scoring
 
     def forbidden(*args, **kwargs):
         raise AssertionError("build_sentiment must not read prices or returns")
 
     for name in ("load_prices", "load_returns", "segment_table"):
         monkeypatch.setattr(loaders, name, forbidden)
-    base = load_settings()
-    paths = base.paths.model_copy(
-        update={
-            "root": tmp_path,
-            "processed": tmp_path / "data" / "processed",
-            "results": tmp_path / "results",
-        }
-    )
-    settings_ = base.model_copy(update={"paths": paths})
     rows = _rows([("h1", "AAA", "2015-03-02", ALL_EXT), ("h2", "AAA", "2022-03-02", NASDAQ)])
-    monkeypatch.setattr(scoring, "load_scope_keyed", lambda s: (rows, pd.DataFrame()))
-    monkeypatch.setattr(scoring, "scope_rows", lambda s, keyed, universe, **kw: rows)
-    monkeypatch.setattr(sentiment, "score_table", lambda s: _scores({"h1": 1.0, "h2": -1.0}))
-    report = sentiment.build_sentiment(settings_, variant_counts=False, log=lambda m: None)
+    segs = _segments([("AAA", 0, "2010-01-04", "2021-12-31", False)])
+    s = _build_env(tmp_path, monkeypatch, rows, NOBODY, segs, _scores({"h1": 1.0, "h2": -1.0}))
+    report = sentiment.build_sentiment(s, variant_counts=False, log=lambda m: None)
     assert report["canonical"]["n_rows"] == {"lm": 2}
     assert report["canonical"]["missing_scores"] == {"lm": 0, "lm_headline": 2, "finbert": 2}
+    assert report["foreign_segments"]["rows_dropped"] == 0
     summary = pd.read_csv(tmp_path / "results" / "sentiment_panel_summary.csv")
     assert summary["year"].tolist() == [2015]  # the 2022 (holdout) session is left out
 
@@ -341,3 +341,163 @@ def test_extra_hashes_for_variant():
     )
     out = sentiment.extra_hashes(rows, cached={"h1", "h2"}, rate=50.0)
     assert out == {"n_hashes": 3, "n_extra": 2, "finbert_hours_at_rate": 2 / 50 / 3600}
+
+
+# --------------------------------------------------------------------------------------------
+# Membership flags and foreign listing segments (ticker reuse)
+# --------------------------------------------------------------------------------------------
+
+
+def _members(records: list[tuple[str, str]]) -> pd.DataFrame:
+    """(session, ticker) member rows."""
+    df = pd.DataFrame(records, columns=["session", "ticker"])
+    return df.assign(session=pd.to_datetime(df["session"]).astype("datetime64[ns]"))
+
+
+def _segments(records: list[tuple[str, int, str, str, bool]]) -> pd.DataFrame:
+    """(ticker, segment_id, start, end, foreign) rows of one file per ticker."""
+    df = pd.DataFrame(records, columns=["ticker", "segment_id", "start", "end", "foreign"])
+    return df.assign(
+        ticker_raw=df["ticker"],
+        start=pd.to_datetime(df["start"]),
+        end=pd.to_datetime(df["end"]),
+    )
+
+
+def test_membership_flags():
+    panel = pd.DataFrame(
+        {
+            "session": pd.to_datetime(["2015-03-02", "2015-03-03", "2015-03-02"]),
+            "ticker": ["AAA", "AAA", "META"],
+        }
+    )
+    out = sentiment.add_membership(panel, _members([("2015-03-02", "AAA")]))
+    assert out["is_member"].tolist() == [True, False, False]
+    assert out["is_faang"].tolist() == [False, False, True]
+    assert out["is_member"].dtype == bool and out["is_faang"].dtype == bool
+
+
+def test_drop_foreign_segments_counts_rows_and_tickers():
+    rows = _rows(
+        [
+            ("h1", "BHF", "2012-05-01", ALL_EXT),  # inside the foreign run
+            ("h2", "BHF", "2013-02-01", NASDAQ),  # in a gap between two foreign segments
+            ("h3", "BHF", "2017-08-01", ALL_EXT),  # member listing
+            ("h4", "AAA", "2012-05-01", ALL_EXT),
+        ]
+    )
+    segs = _segments(
+        [
+            ("BHF", 0, "2010-01-04", "2012-12-31", True),
+            ("BHF", 1, "2013-03-01", "2015-07-28", True),
+            ("BHF", 2, "2017-07-17", "2021-12-31", False),
+            ("AAA", 0, "2010-01-04", "2021-12-31", False),
+        ]
+    )
+    kept, stats = sentiment.drop_foreign_segments(rows, segs)
+    assert kept["headline_hash"].tolist() == ["h3", "h4"]
+    assert stats["rows_dropped"] == 2
+    assert stats["by_ticker"] == {"BHF": 2}
+    assert stats["spans"] == [{"ticker": "BHF", "start": "2010-01-04", "end": "2015-07-28"}]
+
+
+def _build_env(tmp_path, monkeypatch, rows, members, segments, scores):
+    from nsa.data import loaders
+    from nsa.text import scoring
+
+    base = load_settings()
+    paths = base.paths.model_copy(
+        update={
+            "root": tmp_path,
+            "interim": tmp_path / "data" / "interim",
+            "processed": tmp_path / "data" / "processed",
+            "results": tmp_path / "results",
+        }
+    )
+    settings_ = base.model_copy(update={"paths": paths})
+    (tmp_path / "configs").mkdir(exist_ok=True)
+    (tmp_path / "configs" / "ticker_map.yaml").write_text(
+        "renames:\n  - {from: FB, to: META, since: 2022-06-09}\n", encoding="utf-8"
+    )
+    monkeypatch.setattr(scoring, "load_scope_keyed", lambda s: (rows, set()))
+    monkeypatch.setattr(scoring, "scope_rows", lambda s, keyed, universe, **kw: rows)
+    monkeypatch.setattr(scoring, "load_members", lambda s: members)
+    monkeypatch.setattr(loaders, "load_listing_segments", lambda s: segments)
+    monkeypatch.setattr(sentiment, "score_table", lambda s: scores)
+    monkeypatch.setattr(sentiment, "score_fingerprints", lambda s: {"lm": {"x": 1}})
+    return settings_
+
+
+def test_abn_ignores_rows_in_foreign_segments(tmp_path, monkeypatch):
+    from nsa.data import loaders
+    from nsa.validation.holdout import guard_from_settings
+
+    days = trading_sessions(date(2014, 1, 2), date(2016, 12, 30))
+    foreign_days, member_days = days[days < "2015-08-01"][:40], days[days >= "2016-01-04"][:40]
+    rng = np.random.default_rng(3)
+    rec, score = [], {}
+    for i, d in enumerate(foreign_days.append(member_days)):
+        h = f"h{i}"
+        rec.append((h, "BHF", str(d.date()), ALL_EXT))
+        score[h] = float(rng.normal(5.0 if d < pd.Timestamp("2015-08-01") else 0.0, 1.0))
+    rows = _rows(rec)
+    segs = _segments(
+        [
+            ("BHF", 0, "2010-01-04", "2015-07-28", True),
+            ("BHF", 1, "2016-01-04", "2021-12-31", False),
+        ]
+    )
+    members = _members([(str(d.date()), "BHF") for d in member_days])
+    s = _build_env(tmp_path, monkeypatch, rows, members, segs, _scores(score))
+    report = sentiment.build_sentiment(s, variant_counts=False, log=lambda m: None)
+    assert report["foreign_segments"]["rows_dropped"] == 40
+    assert report["foreign_segments"]["by_ticker"] == {"BHF": 40}
+
+    panel = loaders.load_sentiment(s, guard_from_settings(s), truncate=True)
+    clean = rows[rows["session"] >= pd.Timestamp("2016-01-04")]
+    expected, _ = sentiment.daily_panel(clean, _scores(score), members=members)
+    pd.testing.assert_frame_equal(panel.reset_index(drop=True), expected)
+    assert panel["session"].min() == pd.Timestamp("2016-01-04")
+    assert panel["abn_score"].iloc[:10].isna().all()  # no baseline from the foreign listing
+    assert panel["is_member"].all()
+
+
+_FLOAT_COLUMNS = ["mean_score", "sum_score", "frac_pos", "frac_neg", "polarity_tfg", "abn_score"]
+
+
+def test_load_sentiment_contract(tmp_path, monkeypatch):
+    from nsa.data import loaders
+    from nsa.validation.holdout import guard_from_settings
+
+    rows = _rows(
+        [
+            ("h1", "AAA", "2015-03-02", ALL_EXT),
+            ("h2", "META", "2015-03-02", NASDAQ),
+            ("h3", "AAA", "2015-03-03", NASDAQ),
+        ]
+    ).assign(
+        ts_source=lambda d: d["session"] - pd.Timedelta(days=1), ticker_raw=lambda d: d["ticker"]
+    )
+    members = _members([("2015-03-02", "AAA")])
+    segs = _segments([("AAA", 0, "2010-01-04", "2021-12-31", False)])
+    s = _build_env(
+        tmp_path, monkeypatch, rows, members, segs, _scores({"h1": 1, "h2": -1, "h3": 0})
+    )
+    report = sentiment.build_sentiment(s, variant_counts=False, log=lambda m: None)
+    sentiment.build_sentiment(s, shift_nasdaq=True, variant_counts=False, log=lambda m: None)
+    assert report["score_fingerprints"] == {"lm": {"x": 1}}
+    guard = guard_from_settings(s)
+    for variant, lead in (("daily", []), ("by_source", ["source_file"]), ("shift", [])):
+        panel = loaders.load_sentiment(s, guard, variant=variant, truncate=True)
+        assert list(panel.columns) == [*lead, *sentiment.PANEL_COLUMNS], variant
+        assert panel["session"].dtype == "datetime64[ns]"
+        assert panel["n_headlines"].dtype == "int64"
+        assert panel["is_member"].dtype == bool and panel["is_faang"].dtype == bool
+        for col in _FLOAT_COLUMNS:
+            assert panel[col].dtype == "float64", (variant, col)
+        for col in ("ticker", "method", *lead):
+            assert panel[col].map(type).eq(str).all(), (variant, col)
+    daily = loaders.load_sentiment(s, guard, truncate=True).set_index(["ticker", "session"])
+    assert bool(daily.loc[("AAA", pd.Timestamp("2015-03-02")), "is_member"])
+    assert not bool(daily.loc[("AAA", pd.Timestamp("2015-03-03")), "is_member"])
+    assert bool(daily.loc[("META", pd.Timestamp("2015-03-02")), "is_faang"])

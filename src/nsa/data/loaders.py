@@ -303,6 +303,24 @@ def constituents_path(settings: Settings) -> Path:
     return settings.paths.raw / "sp500" / SP500_FILENAME
 
 
+def listing_segments_path(settings: Settings) -> Path:
+    return settings.paths.results / "listing_segments.csv"
+
+
+def load_listing_segments(settings: Settings) -> pd.DataFrame:
+    """``results/listing_segments.csv`` (``nsa data listing-segments``): one row per listing
+    segment of the scoring universe's price files, ``start``/``end`` as datetimes. Dates only,
+    no prices; a missing artifact raises ``FileNotFoundError``."""
+    path = listing_segments_path(settings)
+    if not path.is_file():
+        raise FileNotFoundError(f"missing {path}: run `nsa data listing-segments`")
+    df = pd.read_csv(path, dtype={"ticker": str, "ticker_raw": str})  # results/
+    for col in ("start", "end"):
+        df[col] = pd.to_datetime(df[col]).astype("datetime64[ns]")
+    df["foreign"] = df["foreign"].astype(bool)
+    return df
+
+
 def segment_table(
     rets: pd.DataFrame, settings: Settings, *, cut_at_holdout: bool = False
 ) -> pd.DataFrame:
