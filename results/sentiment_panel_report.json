@@ -1,0 +1,75 @@
+{
+  "window": 60,
+  "min_obs": 10,
+  "sd_zero_tolerance": 1e-12,
+  "scope_rows": 779754,
+  "scope_hashes": 703208,
+  "variants": {
+    "max3": {
+      "rows": 1225079,
+      "n_hashes": 934270,
+      "n_extra": 231062,
+      "finbert_hours_at_rate": 1.2836777777777777
+    },
+    "nofilter": {
+      "rows": 1726192,
+      "n_hashes": 1084720,
+      "n_extra": 381512,
+      "finbert_hours_at_rate": 2.119511111111111
+    }
+  },
+  "canonical": {
+    "rows_in": 779754,
+    "duplicates_dropped": 195,
+    "missing_scores": 0,
+    "n_rows": {
+      "finbert": 437275,
+      "lm": 437275,
+      "lm_headline": 437275
+    },
+    "abn_sd_zero": {
+      "finbert": 0,
+      "lm": 658,
+      "lm_headline": 704
+    },
+    "share_abn_nan": {
+      "finbert": 0.015466239780458522,
+      "lm": 0.016971013664170146,
+      "lm_headline": 0.017076210622605913
+    },
+    "share_polarity_nan": {
+      "finbert": 0.0,
+      "lm": 0.6983843119318507,
+      "lm_headline": 0.7116025384483449
+    },
+    "n_tickers": 680,
+    "sessions": [
+      "2010-01-04",
+      "2023-12-29"
+    ]
+  },
+  "by_source": {
+    "rows_in": 779754,
+    "duplicates_dropped": 186,
+    "missing_scores": 0,
+    "n_rows": {
+      "finbert": 465210,
+      "lm": 465210,
+      "lm_headline": 465210
+    },
+    "abn_sd_zero": {
+      "finbert": 0,
+      "lm": 1393,
+      "lm_headline": 1490
+    },
+    "n_rows_by_source": {
+      "All_external.csv": 753666,
+      "nasdaq_exteral_data.csv": 641964
+    }
+  },
+  "_meta": {
+    "commit": "3ef8e57",
+    "config_hash": "a86faf79ce10",
+    "written_at": "2026-12-16T16:20:16+00:00"
+  }
+}
