@@ -8,12 +8,18 @@ from __future__ import annotations
 
 from datetime import date, time
 from functools import lru_cache
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pandas as pd
 import pandas_market_calendars as mcal
 
+if TYPE_CHECKING:
+    from nsa.config import NewsCfg
+
 _CLOSE_MARGIN = pd.Timedelta(30 * 60, unit="s")
+# Under the date-only convention a stamp on day D counts as published at the end of D.
+_END_OF_DAY = pd.Timedelta(hours=23, minutes=59, seconds=59)
 
 
 def _schedule(start: date, end: date) -> pd.DataFrame:
@@ -110,3 +116,31 @@ def assign_session(
     if len(sess):
         out[valid] = sess[pos[valid]]
     return pd.Series(out, index=ts.index, name="session")
+
+
+def news_sessions(stamps: pd.Series, sessions: pd.DatetimeIndex, news: NewsCfg) -> pd.Series:
+    """The session each news timestamp feeds, under the configured convention (``settings.news``).
+
+    THE news-to-session rule of the project (coverage panel, repeated headlines, scoring scope,
+    sentiment panel). With ``news.date_only_convention`` a headline stamped on calendar date D
+    (any time of day) counts as published at the end of D in ``market_tz`` and feeds the first
+    session strictly after D; otherwise :func:`assign_session` reads ``stamps`` in
+    ``news.source_tz`` with ``news.cutoff``. Distinct keys are assigned once.
+
+    Returns naive datetime64[ns] sessions (``NaT`` outside ``sessions``), same index as
+    ``stamps``, named "session".
+    """
+    ts = pd.Series(pd.to_datetime(stamps), index=stamps.index).astype("datetime64[ns]")
+    keys = ts.dt.normalize() if news.date_only_convention else ts
+    uniq = pd.Series(keys.dropna().unique()).astype("datetime64[ns]")
+    if news.date_only_convention:
+        # End of day D in market time: never before the cutoff, so it rolls to the next session.
+        mapped = assign_session(
+            uniq + _END_OF_DAY, sessions, news.market_tz, news.cutoff, news.market_tz
+        )
+    else:
+        mapped = assign_session(uniq, sessions, news.source_tz, news.cutoff, news.market_tz)
+    session = keys.map(dict(zip(uniq, mapped, strict=True)))
+    return pd.Series(
+        session.astype("datetime64[ns]").to_numpy(), index=stamps.index, name="session"
+    )

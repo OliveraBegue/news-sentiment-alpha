@@ -22,6 +22,14 @@ All raw files are downloaded by `nsa data download` and recorded in `data/raw/MA
 | `sp500/S&P 500 Historical Components & Changes (Updated).csv` | https://raw.githubusercontent.com/fja05680/sp500 | `a2430f2af0c7` | 5.5 MB | `36326709d46d` |
 | `ff/F-F_Research_Data_Factors_daily_CSV.zip` | https://mba.tuck.dartmouth.edu/pages/faculty/ken.french | unpinned | 178 kB | `96c23b88e651` |
 | `ff/F-F_Momentum_Factor_daily_CSV.zip` | https://mba.tuck.dartmouth.edu/pages/faculty/ken.french | unpinned | 85 kB | `e56d5bc84554` |
+| `sp500_names/constituents_f8d9c4a08f40d4bba54a4dbe25a29503e231aef2.csv` | https://raw.githubusercontent.com/datasets/s-and-p-500-companies/f8d9c4a08f40d4bba54a4dbe25a29503e231aef2/data/constituents.csv | `f8d9c4a08f40` | 18 kB | `0c9727c2abad` |
+| `sp500_names/constituents_27bf0673d183f39fde0bfc83d55bd1f18ca25321.csv` | https://raw.githubusercontent.com/datasets/s-and-p-500-companies/27bf0673d183f39fde0bfc83d55bd1f18ca25321/data/constituents.csv | `27bf0673d183` | 18 kB | `3bd357b893dd` |
+| `sp500_names/constituents_5dfdfbc3b9f52802f89e72da6e050b5cafdec4a6.csv` | https://raw.githubusercontent.com/datasets/s-and-p-500-companies/5dfdfbc3b9f52802f89e72da6e050b5cafdec4a6/data/constituents.csv | `5dfdfbc3b9f5` | 19 kB | `188659fc8b5d` |
+| `sp500_names/constituents_aacdeb1d38dfc572aeadfc1a15980edadfe6a4df.csv` | https://raw.githubusercontent.com/datasets/s-and-p-500-companies/aacdeb1d38dfc572aeadfc1a15980edadfe6a4df/data/constituents.csv | `aacdeb1d38df` | 19 kB | `c5e3c62c6bb6` |
+| `sp500_names/constituents_2f8dc5efbfae2019b098e82a27451f56bc235846.csv` | https://raw.githubusercontent.com/datasets/s-and-p-500-companies/2f8dc5efbfae2019b098e82a27451f56bc235846/data/constituents.csv | `2f8dc5efbfae` | 17 kB | `deeca477070f` |
+| `sp500_names/constituents_05c998c3e714b8dc9b621239bbdef92bccefc376.csv` | https://raw.githubusercontent.com/datasets/s-and-p-500-companies/05c998c3e714b8dc9b621239bbdef92bccefc376/data/constituents.csv | `05c998c3e714` | 54 kB | `5307d7ebfe86` |
+| `lm/Loughran-McDonald_MasterDictionary_1993-2025.csv` | https://drive.google.com/uc?export=download&id=1iq2RUf8qGFEAk1g8wQntP3habOnR3fXF | `1993-2025` | 9.1 MB | `e2d1328682ba` |
+| `yahoo/2026-12-02/*.parquet` (109 files) | yahoo | `2026-12-02` | 2.6 MB | per file |
 
 - **News and prices:** FNSPID (Dong, Fan and Peng, 2024, arXiv:2402.06698), Hugging Face dataset `Zihan1004/FNSPID` at a pinned revision. Licence CC BY-NC 4.0.
 - **Index membership:** point-in-time S&P 500 constituents from GitHub `fja05680/sp500` (MIT), at a pinned commit.
@@ -34,18 +42,18 @@ All raw files are downloaded by `nsa data download` and recorded in `data/raw/MA
 | step | rows |
 |---|---|
 | rows read | 28,606,813 |
-| rejected (malformed CSV or bad timestamp) | 0 |
+| rejected (malformed CSV, bad timestamp, or date outside 2009-01-01..download date) | 2 |
 | no ticker (general market news, not usable per stock) | 19,609,254 |
 | empty title | 0 |
-| exact duplicates (same headline, ticker and timestamp) | 3,454,214 |
-| **rows written** | **5,543,345** |
+| exact duplicates (same headline, ticker and timestamp) | 3,454,213 |
+| **rows written** | **5,543,344** |
 
-The accounting identity (read - rejected - no ticker - empty - duplicates = written) holds. Rows written per file: `All_external.csv` 3,214,523, `nasdaq_exteral_data.csv` 2,328,822.
+The accounting identity (read - rejected - no ticker - empty - duplicates = written) holds. Rows written per file: `All_external.csv` 3,214,522, `nasdaq_exteral_data.csv` 2,328,822.
 
 - The CSVs are scanned **serially**. Article bodies contain quoted line breaks; a parallel scanner can split a file inside such a field and silently mangle rows.
-- Timestamps must match exactly `YYYY-MM-DD HH:MM:SS`; anything else would be rejected and counted (0 were).
+- Rejections by reason: malformed CSV: 0; bad timestamp format: 0 (timestamps must match exactly `YYYY-MM-DD HH:MM:SS`); date outside the valid range: 2 (the timestamp parsed but is dated before 2009-01-01 or after the download date). A row is counted under the first reason that applies (bad timestamp, then no ticker, then empty title, then date range), so rows without a ticker or title are never date rejects.
 - Integrity check on the Nasdaq file's own row index: max + 1 = 2,491,785 and distinct values = 2,491,785, so no row went missing in parsing.
-- When the daily panel is built, 1 row with an impossible date (before 2009) is dropped and 12,156 rows cannot be assigned to a trading session of the study calendar (2010-2023); both are counted.
+- Impossible dates (such as the epoch placeholder 1969-12-31) are rejected at ingestion and counted in the 2 date-range rejections above (when they have a ticker and a title). When the daily panel is built, 12,156 rows cannot be assigned to a trading session of the study calendar (2010-2023); they are counted.
 
 **Repeated headlines.** Rows per distinct headline in the Nasdaq file are 1.5-2.0 in the development years but **4.9 in 2023**: in that year the same headline text appears in many more rows (after exact duplicates were removed), i.e. it is attached to several tickers or dates. Repeated headlines must be identified and filtered before sentiment is scored (their content has not been inspected yet).
 
@@ -96,10 +104,10 @@ The field is labelled UTC, but that cannot be verified. Two checks on the timed 
 
 | assumed zone | headlines tested | sign agrees, same session | sign agrees, previous session |
 |---|---|---|---|
-| UTC | 758 | 0.817 | 0.531 |
-| America/New_York | 758 | 0.817 | 0.531 |
+| UTC | 764 | 0.818 | 0.531 |
+| America/New_York | 764 | 0.818 | 0.531 |
 
-Of 990 candidate headlines with a clock time, 220 had no price row for the assigned session (138 of the tickers involved have no price file at all) and 12 had a zero or missing return, leaving 758. The same-session hit rate (0.82) is far above the previous-session rate (0.53), so, **for `All_external.csv`, the stamped date is the publication day**. The time zone of the clock times remains unknown.
+Of 990 candidate headlines with a clock time, 213 had no price row for the assigned session (138 of the tickers involved have no price file at all) and 13 had a zero or missing return, leaving 764. The same-session hit rate (0.82) is far above the previous-session rate (0.53), so, **for `All_external.csv`, the stamped date is the publication day**. The time zone of the clock times remains unknown.
 
 *Limits of this evidence.* It rests on the timed `All_external.csv` headlines only (the Nasdaq file is 100% date-only and the only source in the holdout, so its stamps are untested). An independent reviewer check, not yet an artifact, used 11,442 date-only `All_external.csv` "shares are trading higher/lower" headlines (2010-2021): sign agreement with the same session 0.90, previous session 0.51, next session 0.55. If the Nasdaq file's stamps were ever earlier than publication, the convention below would leak there; that is not ruled out.
 
@@ -107,22 +115,28 @@ Of 990 candidate headlines with a clock time, 220 had no price row for the assig
 
 ## 4. Prices: ingestion and cross-check
 
-`nsa data ingest-prices` reads 7,693 per-ticker CSVs from the FNSPID price ZIP and writes 7,691 tickers, 28,587,361 daily rows (29,677,722 read; 1,090,104 rejected for a non-positive price, 257 for missing values, 0 for duplicate dates). 2 tickers had no valid row (ESSCW, CPAAW); 0 files were unreadable.
+`nsa data ingest-prices` reads 7,693 per-ticker CSVs from the FNSPID price ZIP and writes 7,693 tickers, 29,663,761 daily rows (29,677,722 read; 13,704 dropped for a non-positive close, high, low or adjusted close, 257 for missing values, 0 for duplicate dates; a further 1,076,400 rows with a non-positive open were kept with the open set to missing). 0 tickers had no valid row; 0 files were unreadable.
 
-**Non-positive prices.** 99.2% of the rows rejected for a non-positive price have an opening price of zero or less; they come from 772 tickers and 99.5% are dated before 2006. In the development window (2010-2021) only 3,666 rows were rejected, in 8 tickers (HCHC, ITRN account for 3,648, of which 0 have a non-positive open); none of them was an S&P 500 member in that window. Where a row is dropped, the next close-to-close return silently spans two or more days. Plan 2 fix: set only `open` to missing when it is non-positive and keep the close. Counts per ticker, year and reason come from `nsa data price-rejects` (`results/price_rejects.csv`), which rescans the price ZIP with the ingestion code.
+**Price policy for non-positive values.** A row with a non-positive close, high, low or adjusted close is dropped and counted; a row whose only defect is a non-positive open is kept with the open set to missing (its intraday and overnight returns are then missing, its close-to-close return is unaffected). Nothing is interpolated. 13,704 rows were dropped, from 21 tickers (65.2% dated before 2006); 1,076,400 rows were kept with a missing open, from 763 tickers. In the development window (2010-2021) 3,650 rows were dropped (4 tickers) and 16 kept with a missing open (4 tickers); none of the affected tickers was an S&P 500 member in that window. A missing trading day no longer hides inside a return: `daily_returns` counts the NYSE sessions missed between consecutive rows (`gap_sessions`) and marks the close-to-close return invalid when any was missed; per-member counts are in `results/price_gaps_members.csv` (`nsa data price-gaps`). Counts per ticker, year and reason come from `nsa data price-rejects` (`results/price_rejects.csv`), which rescans the price ZIP with the ingestion code.
 
-**File names.** 259 of 7,691 price files have lower-case names (e.g. `nvda`). Tickers are upper-cased in the canonical id, so these files are matched normally.
+**Vendor splices.** FNSPID joins downloads made at different times, so prices on either side of a splice date are on different adjustment bases (for example AAPL closes at 364.11 on 2020-07-02 and at 93.46 on 2020-07-06, already adjusted for its August 2020 split). Over the 587 development members and FAANG (`nsa data vendor-splices`, `results/vendor_splices.csv`): on 2015-01-02, 23 of 534 one-session returns exceed 10% in absolute value, against 0 of 534 on the session before (2014-12-31); on 2020-07-06, 111 of 413 one-session returns exceed 10% in absolute value, against 3 of 518 on the session before (2020-07-02). `load_returns` marks the close-to-close and overnight returns of every file invalid on these dates (`prices.vendor_splice_dates` in the config), whether or not Yahoo flags them. Price levels, and probably volume, must not be compared across a splice date, so level-based features must not span one. The jump check's `likely_split_k` is only a diagnostic: a ratio such as MNST's k=2 on 2020-07-06 is its 2023 split leaking backwards, and it must never be used to repair returns.
+
+**Truncated files, extended with Yahoo.** Many FNSPID price files stop in mid-2020 although the company was still listed. 109 of the 135 truncated files that needed it were extended with Yahoo (42,643 rows, snapshot 2026-12-02); 26 remain truncated (not on Yahoo: ABMD, AGN, ALXN, ATVI, CERN, CMA, COG, CTXS, CXO, DISCA, DISCK, DRE, ETFC, FLIR, FRC, INFO, IPG, KSU, MXIM, NBL, PBCT, SBNY, TIF, TWTR, VAR, XLNX). Development members whose membership outlives their file, plus FAANG, are extended to the day before the holdout (`nsa data extend-prices`, `results/price_extension.csv`); the raw Yahoo bars are pinned in `data/raw/yahoo/` with their sha256 in the manifest. FNSPID wins wherever both exist. The two sources are adjusted as of different dates, so price levels are not comparable across the join (on 2020-04-01 GOOGL's Yahoo close is 0.05 times FNSPID's, a later split leaking back), and the close-to-close and overnight returns of each file's first Yahoo day are invalid.
+
+**File names.** 259 of 7,693 price files have lower-case names (e.g. `nvda`). Tickers are upper-cased in the canonical id, so these files are matched normally.
 
 **Cross-check against Yahoo Finance.** Daily close-to-close returns from FNSPID were compared with yfinance (development period only) on two random samples (seed 2026; `nsa data crosscheck-prices` and `nsa data crosscheck-members`):
 
 | sample | sampled | compared | missing on Yahoo | median corr | mean corr | min corr |
 |---|---|---|---|---|---|---|
-| any of the 7,691 tickers | 30 | 14 | 16 | 0.9812 | 0.826 | 0.206 |
+| any of the 7,693 tickers | 30 | 14 | 16 | 0.9812 | 0.826 | 0.206 |
 | eligible S&P 500 members | 30 | 28 | 2 | 0.9985 | 0.989 | 0.843 |
 
 On the all-ticker sample the mean is pulled down by a few tickers (LGOV, IBD, DXD, FLQM; none of which was a development-period S&P 500 member). On eligible members agreement is high; the weakest are MNST (corr 0.84; its largest one-day difference is 0.693 in log return, consistent with a 2:1 split recorded in only one source) and SUN (0.93).
 
 **Decision.** FNSPID stays the primary price source. 16 of 30 randomly sampled FNSPID tickers were not found on Yahoo, so switching would shrink the universe and could add survivorship bias; on eligible members the two sources agree closely. Because single days can disagree, Plan 2 adds a split/jump check (flag days where the two sources' returns differ by more than 1%) before any return is used.
+
+**Jump check.** `nsa data jump-check` flags 655 days in 314 tickers where FNSPID and Yahoo close-to-close returns differ by more than 1% (`results/jump_flags.csv`); `load_returns` marks them invalid. 3 tickers are reference mismatches, more than 5% of compared days flagged, i.e. Yahoo serves another or a merged company under the symbol: AMCR (23.3% of 2,037 days), CZR (52.2% of 1,833 days), TT (27.1% of 3,272 days). Their flags are not applied (`results/jump_reference_mismatch.csv`). 77 tickers returned nothing from Yahoo even after a slow one-symbol second pass (`results/jump_check_missing.csv`, with yfinance's reason); their returns have no Yahoo check. Accepted Yahoo symbol aliases (renamed companies) need at least 60 common days, at least 95% of them with returns within 1% of FNSPID, and a correlation above 0.99 once days differing by more than 10% are left out (`nsa data yahoo-aliases`).
 
 ## 5. Ticker mapping and universe
 
@@ -216,4 +230,4 @@ The pass is weaker than the headline number:
 
 ---
 
-Generated by `nsa report data-audit` | config_hash `2ab2c53bc63b` | commit `1aad806` | 2026-12-01
+Generated by `nsa report data-audit` | config_hash `bcfc41854dfd` | commit `62fdf7f` | 2026-12-16

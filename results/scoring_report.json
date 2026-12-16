@@ -1,0 +1,84 @@
+{
+  "scope": {
+    "n_headlines": 703208,
+    "n_development": 600348
+  },
+  "methods": {
+    "finbert": {
+      "method": "finbert",
+      "n_candidates": 703208,
+      "n_cached_before": 624000,
+      "n_scored": 79208,
+      "n_failed": 0,
+      "seconds": 1299.5938127,
+      "n_chunks": 5,
+      "n_cached_after": 703208,
+      "scoring_seconds": 1298.0630806,
+      "fingerprint": {
+        "onnx_file": "finbert-0bc2ac10dda6-fp32.onnx",
+        "onnx_sha256": "9129a024e70748eeb410f2ba76e89f90c406a25c81f185e6ddbe8aa7790dac2a",
+        "repo": "ProsusAI/finbert",
+        "revision": "0bc2ac10dda6929bcb1f77ccc43c7ec5c424f031",
+        "quantization": "none",
+        "labels": [
+          "positive",
+          "negative",
+          "neutral"
+        ],
+        "max_length": 64,
+        "onnxruntime": "1.32.0",
+        "tokenizers": "0.23.3",
+        "transformers": "5.24.1",
+        "torch": "2.15.0+cpu"
+      },
+      "titles_per_s": 61.02014700501914,
+      "threads": 8,
+      "batch_size": 128
+    },
+    "lm": {
+      "method": "lm",
+      "n_candidates": 703208,
+      "n_cached_before": 0,
+      "n_scored": 703208,
+      "n_failed": 0,
+      "seconds": 12.34951159999946,
+      "n_chunks": 8,
+      "n_cached_after": 703208,
+      "scoring_seconds": 11.309506300000066,
+      "fingerprint": {
+        "scorer": "loughran-mcdonald",
+        "dictionary_sha256": "e2d1328682bab7d2187684fb9f5420bb730401c9eefc00daf835edd203f4859d",
+        "n_positive": 347,
+        "n_negative": 2345,
+        "negators": [
+          "neither",
+          "never",
+          "no",
+          "nobody",
+          "none",
+          "not"
+        ],
+        "negation_window": 3,
+        "headline_stopwords": [
+          "alliance",
+          "despite",
+          "disclosed",
+          "exclusive",
+          "volatility"
+        ],
+        "headline_masks": [
+          "\\bbest buy\\b",
+          "\\bstrong[- ]buy\\b",
+          "\\bterms not disclosed\\b",
+          "\\bterms disclosed\\b"
+        ]
+      },
+      "titles_per_s": 62178.48784433639
+    }
+  },
+  "_meta": {
+    "commit": "75b794d",
+    "config_hash": "a86faf79ce10",
+    "written_at": "2026-12-16T16:03:24+00:00"
+  }
+}

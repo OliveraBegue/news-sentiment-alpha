@@ -13,10 +13,15 @@ import numpy as np
 import pandas as pd
 
 from nsa.data.calendar import assign_session, trading_sessions
-from nsa.data.prices import daily_returns
 from nsa.data.universe import DEFAULT_TICKER_MAP, TickerMap
 
 DEFAULT_PATTERN = r"shares are trading (higher|lower)"
+# Date-only reaction patterns: named groups ``up`` / ``down`` give the headline's sign.
+SHARES_TRADING_PATTERN = r"shares are trading (?:(?P<up>higher)|(?P<down>lower))"
+# Chosen from nasdaq_exteral_data.csv titles (see docs/data_notes.md): third-person verbs
+# only, so nouns and forward-looking uses ("could surge", "a jump") mostly drop out, and
+# "slides" is left out because of "Earnings Call Slides" titles.
+MOVE_PATTERN = r"\b(?:(?P<up>soars|jumps|surges)|(?P<down>plunges|tumbles|sinks))\b"
 _NULL_LABEL = "<null>"
 
 
@@ -73,6 +78,13 @@ def _sign_hits(sign: pd.Series, ret: pd.Series) -> tuple[int, float]:
     return n, float(((ret[ok] > 0) == (sign[ok] > 0)).mean())
 
 
+def _prep_returns(returns: pd.DataFrame, tmap: TickerMap) -> pd.DataFrame:
+    rets = returns[["ticker_raw", "date", "ret_cc"]].copy()
+    rets["ret_cc"] = rets["ret_cc"].where(returns["ret_cc_valid"].astype(bool))
+    rets["ticker_raw"] = tmap.canonical_series(rets["ticker_raw"])
+    return rets.drop_duplicates(["ticker_raw", "date"])
+
+
 _COLUMNS = [
     "tz",
     "n_candidates",
@@ -91,7 +103,7 @@ _COLUMNS = [
 
 def reaction_test(
     news: pd.DataFrame,
-    prices: pd.DataFrame,
+    returns: pd.DataFrame,
     candidate_tzs: list[str],
     pattern: str = DEFAULT_PATTERN,
     cutoff: time = time(15, 30),
@@ -106,6 +118,10 @@ def reaction_test(
     ``ret_cc`` (``hit_rate_same``) and with the previous session's (``hit_rate_prev``):
     a headline describing an intraday move belongs to the session it was published in,
     so a wrong timezone shifts the match to the adjacent session. Pure measurement.
+
+    ``returns`` is :func:`nsa.data.loaders.load_returns` output (or ``daily_returns`` output
+    passed through ``apply_return_validity``): ``ticker_raw``, ``date``, ``ret_cc`` and
+    ``ret_cc_valid``. An invalid return counts as missing (``n_zero_or_nan_ret``).
 
     Tickers on both sides are canonicalised with ``ticker_map`` (default: the repo map) before
     any comparison, so price file stems (lower-case) join with upper-case news tickers and
@@ -123,9 +139,7 @@ def reaction_test(
     ``hit_rate_prev`` the same for the previous session.
     """
     tmap = ticker_map or TickerMap.from_yaml(DEFAULT_TICKER_MAP)
-    rets = daily_returns(prices)[["ticker_raw", "date", "ret_cc"]].copy()
-    rets["ticker_raw"] = tmap.canonical_series(rets["ticker_raw"])
-    rets = rets.drop_duplicates(["ticker_raw", "date"])
+    rets = _prep_returns(returns, tmap)
     cand = news[_has_time(news["ts_source"])].copy()
     cand["ticker_raw"] = tmap.canonical_series(cand["ticker_raw"])
     found = cand["title"].str.extract(f"(?i){pattern}", expand=True)[0].str.lower()
@@ -175,3 +189,107 @@ def reaction_test(
             (*base, n_assigned, len(work), unmatched, int(bad.sum()), *res[0][1], *res[1][1])
         )
     return pd.DataFrame(rows, columns=_COLUMNS)
+
+
+def wilson_interval(hits: float, n: int, z: float = 1.96) -> tuple[float, float]:
+    """Wilson score interval for ``hits`` successes out of ``n`` (NaN, NaN when ``n`` is 0)."""
+    if n == 0:
+        return float("nan"), float("nan")
+    p = hits / n
+    denom = 1 + z**2 / n
+    centre = (p + z**2 / (2 * n)) / denom
+    half = z * np.sqrt(p * (1 - p) / n + z**2 / (4 * n**2)) / denom
+    return float(centre - half), float(centre + half)
+
+
+def _title_sign(title: pd.Series, pattern: str) -> pd.Series:
+    """+1 / -1 when the title matches only ``up`` / only ``down`` groups, 0 when both, NaN
+    when ``pattern`` does not match."""
+    flat = title.reset_index(drop=True)  # positional: the caller's index may repeat
+    found = flat.str.extractall(f"(?i){pattern}")
+    has = found[["up", "down"]].notna().groupby(level=0).any()
+    sign = (has["up"].astype(int) - has["down"].astype(int)).reindex(flat.index)
+    return pd.Series(sign.to_numpy(dtype="float64"), index=title.index)
+
+
+def _period(year: pd.Series) -> pd.Series:
+    return year.map(lambda y: "2009-2019" if y <= 2019 else str(y))
+
+
+_OFFSETS = {"dm1": -1, "d": 0, "dp1": 1}
+
+
+def date_only_reaction(
+    news: pd.DataFrame,
+    returns: pd.DataFrame,
+    sessions: pd.DatetimeIndex,
+    pattern: str = MOVE_PATTERN,
+    ticker_map: TickerMap | None = None,
+) -> pd.DataFrame:
+    """Which session does a date-only headline dated D describe: D-1, D or D+1?
+
+    Only date-only rows (``ts_source`` at midnight) whose title matches ``pattern``
+    (case-insensitive) enter. ``pattern`` names groups ``up`` and ``down``; a title with
+    both is ambiguous and dropped. The headline sign is compared with ``ret_cc`` of the
+    session on D (D must be a trading session), the previous session (D-1) and the next
+    one (D+1). A headline describing a move peaks at the session it was written about, so
+    a stamp that is the publication day peaks at D and one that runs a day early at D+1.
+    Pure measurement; ``returns`` as in :func:`reaction_test` (invalid returns are missing,
+    tickers canonicalised with ``ticker_map``). Pass only pre-holdout rows.
+
+    One row per (``source_file``, ``period``) plus ``period == "all"`` per source; periods
+    are ``2009-2019`` (every year up to 2019) and each later year. Accounting:
+    ``n_candidates`` date-only pattern matches, ``n_ambiguous`` with both signs,
+    ``n_not_session`` dated on a non-session day, ``n_dedup`` after deduplication on
+    (ticker, ``headline_hash``, D). Per offset ``k`` in ``dm1``/``d``/``dp1``: ``n_k`` rows
+    with a non-zero valid return, ``hit_k`` sign agreement and ``lo_k``/``hi_k`` its Wilson
+    95% interval.
+    """
+    tmap = ticker_map or TickerMap.from_yaml(DEFAULT_TICKER_MAP)
+    rets = _prep_returns(returns, tmap)
+    sess = pd.DatetimeIndex(sessions).normalize()
+    cand = news[~_has_time(news["ts_source"])].copy()
+    cand["sign"] = _title_sign(cand["title"], pattern).to_numpy()
+    cand = cand[cand["sign"].notna()]
+    cand["ticker_raw"] = tmap.canonical_series(cand["ticker_raw"])
+    cand["day"] = cand["ts_source"].dt.normalize()
+    cand["period"] = _period(cand["day"].dt.year).to_numpy()
+    hash_col = "headline_hash" if "headline_hash" in cand.columns else "title"
+    pos = sess.get_indexer(cand["day"])
+    cand["pos"] = pos
+    for name, off in _OFFSETS.items():
+        p = pos + off
+        ok = (pos >= 0) & (p >= 0) & (p < len(sess))
+        col = pd.Series(pd.NaT, index=cand.index, dtype="datetime64[ns]")
+        col[ok] = sess[p[ok]]
+        cand[f"date_{name}"] = col.to_numpy()
+    rows = []
+    groups = [(k, g) for k, g in cand.groupby(["source_file", "period"])]
+    groups += [((src, "all"), g) for src, g in cand.groupby("source_file")]
+    for (src, period), g in groups:
+        n_cand = len(g)
+        n_amb = int((g["sign"] == 0).sum())
+        g = g[g["sign"] != 0]
+        n_not = int((g["pos"] < 0).sum())
+        g = g[g["pos"] >= 0].drop_duplicates(["ticker_raw", hash_col, "day"])
+        row = {
+            "source_file": src,
+            "period": period,
+            "n_candidates": n_cand,
+            "n_ambiguous": n_amb,
+            "n_not_session": n_not,
+            "n_dedup": len(g),
+        }
+        for name in _OFFSETS:
+            key = pd.DataFrame(
+                {"ticker_raw": g["ticker_raw"], "date": g[f"date_{name}"], "sign": g["sign"]}
+            ).dropna(subset=["date"])
+            m = key.merge(rets, on=["ticker_raw", "date"], how="left")
+            n, hit = _sign_hits(m["sign"], m["ret_cc"])
+            lo, hi = wilson_interval(hit * n, n) if n else (np.nan, np.nan)
+            row |= {f"n_{name}": n, f"hit_{name}": hit, f"lo_{name}": lo, f"hi_{name}": hi}
+        rows.append(row)
+    cols = ["source_file", "period", "n_candidates", "n_ambiguous", "n_not_session", "n_dedup"]
+    cols += [f"{s}_{k}" for k in _OFFSETS for s in ("n", "hit", "lo", "hi")]
+    out = pd.DataFrame(rows, columns=cols)
+    return out.sort_values(["source_file", "period"], ignore_index=True)

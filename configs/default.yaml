@@ -7,15 +7,17 @@ paths:
   reports: reports
 
 dates:
-  # PROVISIONAL: dev_start and data_end stay as is until the Task 11 coverage audit.
+  # Study window used by Plans 1 and 2 (coverage gate: reports/data_audit.md): development
+  # sessions from dev_start, holdout from holdout_start, data through data_end.
   dev_start: 2010-01-01
   holdout_start: 2022-01-01
   data_end: 2023-12-31
 
 news:
-  # UNDETERMINED: UTC is a placeholder, not evidence of UTC. Task 7 audit (results/tz_audit/):
-  # ~99% of timestamps are date-only and the reaction test ties UTC vs America/New_York, so
-  # the time zone of the remaining timed rows is unidentifiable.
+  # UNDETERMINED: UTC is a placeholder, not evidence of UTC. Plan 1 time-zone audit
+  # (`nsa data tz-audit`, results/tz_audit/): ~99% of timestamps are date-only and the reaction
+  # test ties UTC vs America/New_York, so the time zone of the remaining timed rows is
+  # unidentifiable.
   # Signal construction treats all timestamps as date-only (controller ruling, see
   # docs/data_notes.md).
   source_tz: UTC
@@ -31,3 +33,52 @@ sources:
   fnspid_revision: bf9189c41527198897d1af3e17b1a0095279fc45
   sp500_repo: fja05680/sp500
   sp500_commit: a2430f2af0c79ddf0748e91de11bdeb1616ab5a7
+  # Ticker -> company name for the repeated-headline rescue (Task 7): data/constituents.csv of
+  # this public repo at six commits (late 2012, 2016, 2018, 2020, 2022 and 2026-11), so past
+  # members keep a name. sha256 of each file in data/raw/MANIFEST.json; see docs/data_notes.md.
+  sp500_names_repo: datasets/s-and-p-500-companies
+  sp500_names_commits:
+    - f8d9c4a08f40d4bba54a4dbe25a29503e231aef2
+    - 27bf0673d183f39fde0bfc83d55bd1f18ca25321
+    - 5dfdfbc3b9f52802f89e72da6e050b5cafdec4a6
+    - aacdeb1d38dfc572aeadfc1a15980edadfe6a4df
+    - 2f8dc5efbfae2019b098e82a27451f56bc235846
+    - 05c998c3e714b8dc9b621239bbdef92bccefc376
+
+gate:
+  min_names: 100
+  min_frac: 0.30
+  min_holdout_months: 18
+
+text:
+  finbert_repo: ProsusAI/finbert
+  # Hugging Face commit of ProsusAI/finbert (main on 2026-12-04; last modified 2026-10-12), used
+  # for every download and export (Task 9). ONNX models go to data/interim/models/ (not in git).
+  finbert_revision: 0bc2ac10dda6929bcb1f77ccc43c7ec5c424f031
+  # Scoring model: ONNX fp32 with length-sorted batches (canonical). int8 (dynamic quantization)
+  # stays available but FAILS parity with PyTorch fp32 (p99 |delta| 0.89, Pearson 0.887;
+  # docs/data_notes.md, FinBERT).
+  finbert_precision: fp32
+  max_length: 64
+  # FinBERT batch size, default of `nsa text score` (fastest measured setting, 57.6 titles/s with
+  # 8 threads and length-sorted batches; results/finbert_benchmark.csv). Speed only: fp32 scores
+  # do not depend on it beyond float rounding.
+  batch_size: 128
+  # sha256 of data/raw/lm/Loughran-McDonald_MasterDictionary_1993-2025.csv (Task 8; Google
+  # Drive file 1iq2RUf8qGFEAk1g8wQntP3habOnR3fXF, not versioned upstream). `nsa data download`
+  # refuses a file with another checksum.
+  lm_dictionary_sha256: e2d1328682bab7d2187684fb9f5420bb730401c9eefc00daf835edd203f4859d
+  # Repeated-headline rule (Task 7; decision by Victor on 2026-12-03 from hand-sampled
+  # development precision per n_tickers bucket, see docs/data_notes.md "Repeated headlines"):
+  # keep a row if its headline sits on <= max_tickers canonical tickers in the session, or, when
+  # rescue is on, on <= rescue_max tickers and the title names the attached company (symbol or
+  # company name). Variants (n<=3 without rescue, no filter) are CLI options of
+  # `nsa text repeated-headlines` and write suffixed artifacts.
+  repeated_headline_max_tickers: 1
+  repeated_headline_rescue_max: 3
+  repeated_headline_rescue: true
+
+prices:
+  # FNSPID splices two downloads on these dates (adjustment bases differ on either side; see
+  # docs/data_notes.md). load_returns marks ret_cc and ret_co invalid on them for every file.
+  vendor_splice_dates: [2015-01-02, 2020-07-06]

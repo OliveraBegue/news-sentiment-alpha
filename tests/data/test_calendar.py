@@ -136,3 +136,52 @@ def test_assigned_session_is_valid_and_not_before_local_day(dt, source_tz):
             close_tod = close.tz_localize(None) - out
             eff = min(pd.Timedelta(hours=15, minutes=30), close_tod - pd.Timedelta(minutes=30))
             assert local_time < eff
+
+
+# --------------------------------------------------------------------------- news_sessions
+
+
+def _news_cfg(date_only: bool):
+    from nsa.config import NewsCfg
+
+    return NewsCfg(source_tz="UTC", date_only_convention=date_only)
+
+
+def test_news_sessions_date_only_feeds_next_session_whatever_the_time():
+    from nsa.data.calendar import news_sessions
+
+    ts = pd.Series(
+        pd.to_datetime(
+            ["2021-03-10 00:00", "2021-03-10 09:00", "2021-03-12 23:00", None, "2021-12-31 00:00"]
+        ),
+        index=[4, 5, 6, 7, 8],
+    )
+    out = news_sessions(ts, S, _news_cfg(True))
+    assert out.name == "session" and out.dtype == "datetime64[ns]"
+    assert list(out.index) == [4, 5, 6, 7, 8]
+    assert out.iloc[0] == out.iloc[1] == pd.Timestamp("2021-03-11")
+    assert out.iloc[2] == pd.Timestamp("2021-03-15")  # Friday -> Monday
+    assert pd.isna(out.iloc[3])
+    assert pd.isna(out.iloc[4])  # after the last session
+
+
+def test_news_sessions_timed_convention_uses_source_tz_and_cutoff():
+    from nsa.data.calendar import news_sessions
+
+    ts = pd.Series(pd.to_datetime(["2021-03-10 16:00", "2021-03-10 21:00"]))
+    out = news_sessions(ts, S, _news_cfg(False))
+    # 16:00 UTC is 11:00 in New York (before the cutoff); 21:00 UTC is 16:00 (after it).
+    assert out.tolist() == [pd.Timestamp("2021-03-10"), pd.Timestamp("2021-03-11")]
+
+
+def test_coverage_and_repeats_share_the_session_helper():
+    import inspect
+
+    from nsa.data import coverage
+    from nsa.text import repeats
+
+    for mod in (coverage, repeats):
+        src = inspect.getsource(mod)
+        assert "news_sessions(" in src
+        assert "assign_session(" not in src
+        assert "_END_OF_DAY" not in src

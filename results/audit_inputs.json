@@ -12,17 +12,10 @@
     "n_rows": 26237
   },
   "price_files": {
-    "n_files": 7691,
+    "n_files": 7693,
     "n_lowercase_stems": 259
   },
   "headline_ticker_pairs": [
-    {
-      "year": 1969,
-      "source_file": "All_external.csv",
-      "n_rows": 1,
-      "n_distinct_headline_ticker": 1,
-      "n_distinct_headlines": 1
-    },
     {
       "year": 2009,
       "source_file": "All_external.csv",
@@ -229,5 +222,10 @@
       "first": "2009-04-08",
       "last": "2024-01-09"
     }
+  },
+  "_meta": {
+    "commit": "62fdf7f",
+    "config_hash": "bcfc41854dfd",
+    "written_at": "2026-12-16T17:57:32+00:00"
   }
 }

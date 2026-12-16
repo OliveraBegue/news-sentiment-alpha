@@ -3,13 +3,19 @@
 from __future__ import annotations
 
 import hashlib
+import html
 import json
 import os
-from datetime import UTC, datetime
+import re
+from datetime import UTC, date, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import requests
 from huggingface_hub import hf_hub_download
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 FNSPID_REPO = "Zihan1004/FNSPID"
 FNSPID_FILES = [
@@ -23,9 +29,23 @@ SP500_URL = (
     "https://raw.githubusercontent.com/fja05680/sp500/{commit}/"
     "S%26P%20500%20Historical%20Components%20%26%20Changes%20(Updated).csv"
 )
+# Company names (ticker -> name) for the repeated-headline rescue (Task 7). Current S&P 500
+# constituents CSV of the public datasets/s-and-p-500-companies repo, pinned at several commits
+# (config ``sources.sp500_names_commits``) so that past members keep a name.
+SP500_NAMES_REPO = "datasets/s-and-p-500-companies"
+SP500_NAMES_URL = "https://raw.githubusercontent.com/datasets/s-and-p-500-companies/{commit}/data/constituents.csv"
+SP500_NAMES_DIR = "sp500_names"
 FF_BASE_URL = "https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/"
 FF_FILES = ["F-F_Research_Data_Factors_daily_CSV.zip", "F-F_Momentum_Factor_daily_CSV.zip"]
 FF_REVISION = "unpinned"
+# Loughran-McDonald master dictionary (Task 8; academic use, cite Loughran & McDonald 2011),
+# published on Google Drive by the authors' Software Repository for Accounting and Finance. The
+# file is not versioned upstream: its sha256 is pinned in config ``text.lm_dictionary_sha256``.
+LM_FILENAME = "Loughran-McDonald_MasterDictionary_1993-2025.csv"
+LM_GDRIVE_ID = "1iq2RUf8qGFEAk1g8wQntP3habOnR3fXF"
+LM_GDRIVE_URL = "https://drive.google.com/uc"
+LM_SOURCE = f"{LM_GDRIVE_URL}?export=download&id={LM_GDRIVE_ID}"
+LM_REVISION = "1993-2025"
 
 MANIFEST_NAME = "MANIFEST.json"
 _CHUNK = 8 * 1024 * 1024
@@ -123,6 +143,68 @@ def _http_download(url: str, dest: Path) -> None:
     os.replace(part, dest)
 
 
+def _is_html(resp) -> bool:
+    return "text/html" in resp.headers.get("Content-Type", "").lower()
+
+
+def _gdrive_confirm(page: str) -> tuple[str, dict[str, str]]:
+    """Action URL and hidden fields of a Google Drive download-confirmation form."""
+    form = re.search(r'<form[^>]*\saction="([^"]+)"[^>]*>(.*?)</form>', page, re.S)
+    if form is None:
+        raise RuntimeError(f"Google Drive returned HTML without a download form: {page[:300]!r}")
+    fields = dict(
+        re.findall(r'<input[^>]*type="hidden"[^>]*name="([^"]+)"[^>]*value="([^"]*)"', form[2])
+    )
+    return html.unescape(form[1]), {k: html.unescape(v) for k, v in fields.items()}
+
+
+def _gdrive_download(file_id: str, part: Path) -> None:
+    """Download a public Google Drive file to ``part``, following the confirmation form (shown
+    for large files) once. Raises RuntimeError if Drive still answers with HTML."""
+    kw = {"stream": True, "timeout": _TIMEOUT, "headers": _HEADERS}
+    resp = requests.get(LM_GDRIVE_URL, params={"export": "download", "id": file_id}, **kw)
+    if _is_html(resp):
+        with resp:
+            resp.raise_for_status()
+            action, fields = _gdrive_confirm(resp.text)
+        resp = requests.get(action, params=fields, **kw)
+    with resp:
+        resp.raise_for_status()
+        if _is_html(resp):
+            raise RuntimeError(
+                f"Google Drive returned HTML after confirmation: {resp.text[:300]!r}"
+            )
+        part.parent.mkdir(parents=True, exist_ok=True)
+        with part.open("wb") as fh:
+            for chunk in resp.iter_content(chunk_size=_CHUNK):
+                fh.write(chunk)
+
+
+def download_lm(raw_dir: Path, sha256: str | None) -> Path:
+    """Download the Loughran-McDonald master dictionary into ``raw_dir/lm``.
+
+    ``sha256`` is the pinned checksum (config ``text.lm_dictionary_sha256``): a current file
+    with that checksum is not downloaded again, and a download with another checksum raises
+    ValueError and keeps nothing. ``None`` (before pinning) accepts any content.
+    """
+    path = raw_dir / "lm" / LM_FILENAME
+    if _is_current(raw_dir, path, LM_SOURCE, LM_REVISION):
+        if sha256 is None or manifest_entry(raw_dir, path)["sha256"] == sha256:
+            return path
+    part = path.with_name(path.name + ".part")
+    try:
+        _gdrive_download(LM_GDRIVE_ID, part)
+        got = sha256_file(part)
+        if sha256 is not None and got != sha256:
+            raise ValueError(f"{LM_FILENAME}: sha256 {got} does not match the pinned {sha256}")
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
+    os.replace(part, path)
+    _record(raw_dir, path, LM_SOURCE, LM_REVISION)
+    return path
+
+
 def download_fnspid(raw_dir: Path, revision: str, files: list[str]) -> list[Path]:
     """Download FNSPID files at a pinned revision into ``raw_dir/fnspid``."""
     local_dir = raw_dir / "fnspid"
@@ -152,6 +234,23 @@ def download_sp500(raw_dir: Path, commit: str) -> Path:
     return path
 
 
+def sp500_names_path(raw_dir: Path, commit: str) -> Path:
+    return raw_dir / SP500_NAMES_DIR / f"constituents_{commit}.csv"
+
+
+def download_sp500_names(raw_dir: Path, commits: list[str]) -> list[Path]:
+    """Download the S&P 500 company-name CSV at each pinned commit (one file per commit)."""
+    paths = []
+    for commit in commits:
+        url = SP500_NAMES_URL.format(commit=commit)
+        path = sp500_names_path(raw_dir, commit)
+        if not _is_current(raw_dir, path, url, commit):
+            _http_download(url, path)
+            _record(raw_dir, path, url, commit)
+        paths.append(path)
+    return paths
+
+
 def download_ff(raw_dir: Path) -> list[Path]:
     """Download the Fama-French daily factor files (not versioned upstream)."""
     paths = []
@@ -163,3 +262,46 @@ def download_ff(raw_dir: Path) -> list[Path]:
             _record(raw_dir, path, url, FF_REVISION)
         paths.append(path)
     return paths
+
+
+# --------------------------------------------------------------------------------------------
+# Pinned Yahoo snapshots (data/raw/yahoo/<YYYY-MM-DD>/<SYMBOL>.parquet)
+# --------------------------------------------------------------------------------------------
+
+YAHOO_SOURCE = "yahoo"
+YAHOO_DIR = "yahoo"
+
+
+def save_yahoo_snapshot(raw_dir: Path, symbol: str, df: pd.DataFrame, snapshot: date) -> Path:
+    """Write ``df`` (Yahoo daily bars of ``symbol``) to ``yahoo/<snapshot>/<symbol>.parquet``
+    under ``raw_dir`` and record it in MANIFEST.json (source ``yahoo``, revision = the snapshot
+    date). Yahoo data is not versioned upstream: the file and its sha256 ARE the pin."""
+    path = raw_dir / YAHOO_DIR / snapshot.isoformat() / f"{symbol}.parquet"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_name(path.name + ".part")
+    df.to_parquet(part, index=False)
+    os.replace(part, path)
+    _record(raw_dir, path, YAHOO_SOURCE, snapshot.isoformat())
+    return path
+
+
+def load_yahoo_snapshot(raw_dir: Path, symbol: str) -> tuple[pd.DataFrame, date] | None:
+    """The latest recorded Yahoo snapshot of ``symbol`` whose file still matches its manifest
+    sha256, as ``(frame, snapshot_date)``; ``None`` when there is none (missing, or edited)."""
+    import pandas as pd
+
+    prefix = f"{YAHOO_DIR}/"
+    suffix = f"/{symbol}.parquet"
+    entries = [
+        e
+        for e in load_manifest(raw_dir)
+        if e["source_url_or_repo"] == YAHOO_SOURCE
+        and e["file"].startswith(prefix)
+        and e["file"].endswith(suffix)
+        and e["file"].count("/") == 2
+    ]
+    for e in sorted(entries, key=lambda e: e["revision"], reverse=True):
+        path = raw_dir / e["file"]
+        if path.is_file() and sha256_file(path) == e["sha256"]:
+            return pd.read_parquet(path), date.fromisoformat(e["revision"])
+    return None

@@ -24,7 +24,10 @@ import numpy as np
 import pandas as pd
 import yaml
 
+from nsa.artifacts import write_artifact
+from nsa.config import Settings
 from nsa.data.coverage import holdout_month_min_tickers
+from nsa.data.loaders import factor_calendar, news_query, price_files
 from nsa.data.universe import DEFAULT_TICKER_MAP, TickerMap
 from nsa.reporting.style import REFERENCE, SERIES, save_figure, style_context
 
@@ -68,6 +71,11 @@ REQUIRED_ARTIFACTS = [
     "news_by_year_source.csv",
     "member_price_availability.csv",
     "megacap_news_by_source.csv",
+    "vendor_splices.csv",
+    "price_extension.csv",
+    "jump_flags.csv",
+    "jump_reference_mismatch.csv",
+    "jump_check_missing.csv",
 ]
 FIG_NAMES = {
     "by_year": "news_rows_by_year_source.png",
@@ -87,6 +95,7 @@ def collect_audit_inputs(
     factors_path: Path,
     results_dir: Path,
     *,
+    settings: Settings,
     ticker_map_path: Path = DEFAULT_TICKER_MAP,
     holdout_start: date = date(2022, 1, 1),
 ) -> None:
@@ -100,7 +109,7 @@ def collect_audit_inputs(
     """
     glob = (Path(news_dir) / "**" / "*.parquet").as_posix()
     con = duckdb.connect()
-    src = f"read_parquet('{glob}', hive_partitioning=true)"
+    src = f"({news_query(['ts_source', 'ticker_raw', 'headline_hash', 'source_file'], glob)})"
     by_year = con.sql(
         "SELECT CAST(year(ts_source) AS BIGINT) AS year, source_file, count(*) AS n_rows, "
         "count(DISTINCT headline_hash) AS n_distinct_headlines "
@@ -122,8 +131,7 @@ def collect_audit_inputs(
         "count(DISTINCT headline_hash) AS n_distinct_headlines "
         f"FROM {src} GROUP BY 1, 2 ORDER BY 1, 2"
     ).df()
-    results_dir.mkdir(parents=True, exist_ok=True)
-    by_year.to_csv(results_dir / "news_by_year_source.csv", index=False)
+    write_artifact(by_year, results_dir / "news_by_year_source.csv", settings)
 
     tmap = TickerMap.from_yaml(ticker_map_path)
     per_ticker["ticker"] = tmap.canonical_series(per_ticker["ticker_raw"])
@@ -137,22 +145,23 @@ def collect_audit_inputs(
         .astype("int64")
         .reset_index()
     )
-    mega.to_csv(results_dir / "megacap_news_by_source.csv", index=False)
+    write_artifact(mega, results_dir / "megacap_news_by_source.csv", settings)
 
-    stems = sorted(p.stem for p in Path(prices_dir).glob("*.parquet"))
+    stems = sorted(price_files(Path(prices_dir)))
     priced = {tmap.canonical(s, date.min) for s in stems}
-    members = pd.read_parquet(results_dir / "coverage.parquet", columns=["ticker"])
+    cov_path = results_dir / "coverage.parquet"
+    members = pd.read_parquet(cov_path, columns=["ticker"])  # loader-exempt: results/
     avail = members.sort_values("ticker").reset_index(drop=True)
     avail["has_price_file"] = avail["ticker"].isin(priced).astype("int64")
-    avail.to_csv(results_dir / "member_price_availability.csv", index=False)
+    write_artifact(avail, results_dir / "member_price_availability.csv", settings)
 
-    factors = pd.read_parquet(factors_path)
+    factor_dates, factor_cols = factor_calendar(factors_path)  # dates and names, no values
     info = {
         "factors": {
-            "columns": [str(c) for c in factors.columns],
-            "first_date": factors.index.min().date().isoformat(),
-            "last_date": factors.index.max().date().isoformat(),
-            "n_rows": int(len(factors)),
+            "columns": [str(c) for c in factor_cols],
+            "first_date": factor_dates.min().date().isoformat(),
+            "last_date": factor_dates.max().date().isoformat(),
+            "n_rows": int(len(factor_dates)),
         },
         "price_files": {
             "n_files": len(stems),
@@ -176,9 +185,7 @@ def collect_audit_inputs(
             for r in ranges.itertuples()
         },
     }
-    (results_dir / "audit_inputs.json").write_text(
-        json.dumps(info, indent=2) + "\n", encoding="utf-8", newline="\n"
-    )
+    write_artifact(info, results_dir / "audit_inputs.json", settings)
 
 
 # --------------------------------------------------------------------------------------------
@@ -188,6 +195,11 @@ def collect_audit_inputs(
 
 def _n(x: float) -> str:
     return f"{int(x):,}"
+
+
+def _paren_list(items: list[str]) -> str:
+    """`` (a, b)`` for a non-empty list, nothing for an empty one."""
+    return f" ({', '.join(items)})" if items else ""
 
 
 def _pct(x: float, digits: int = 1) -> str:
@@ -200,6 +212,29 @@ def _table(df: pd.DataFrame) -> list[str]:
     for row in df.itertuples(index=False):
         lines.append("| " + " | ".join(str(v) for v in row) + " |")
     return lines
+
+
+def _collapse_snapshots(manifest: list[dict]) -> list[dict]:
+    """Manifest entries with the Yahoo snapshot files (one per symbol) collapsed into one entry
+    per snapshot date (total bytes; the per-file sha256 stay in MANIFEST.json)."""
+    out = [e for e in manifest if e["source_url_or_repo"] != "yahoo"]
+    snaps: dict[str, list[dict]] = {}
+    for e in manifest:
+        if e["source_url_or_repo"] == "yahoo":
+            snaps.setdefault(e["revision"], []).append(e)
+    for rev, group in sorted(snaps.items()):
+        folder = group[0]["file"].rsplit("/", 1)[0]
+        out.append(
+            {
+                "file": f"{folder}/*.parquet",
+                "n_files": len(group),
+                "source_url_or_repo": "yahoo",
+                "revision": rev,
+                "bytes": sum(e["bytes"] for e in group),
+                "sha256": None,
+            }
+        )
+    return out
 
 
 def _read_json(path: Path) -> dict:
@@ -348,7 +383,7 @@ def render_data_audit(
     xc_all = pd.read_csv(res / "price_crosscheck.csv")
     xc_mem = pd.read_csv(res / "price_crosscheck_members.csv")
     unmatched = pd.read_csv(res / "unmatched_tickers.csv")
-    cov = pd.read_parquet(res / "coverage.parquet")
+    cov = pd.read_parquet(res / "coverage.parquet")  # loader-exempt: results/
     by_year_cov = pd.read_csv(res / "coverage_by_year.csv")
     hold = pd.read_csv(res / "holdout_coverage.csv")
     by_year = pd.read_csv(res / "news_by_year_source.csv")
@@ -456,7 +491,7 @@ def render_data_audit(
     )
     w("")
     rows = []
-    for e in manifest:
+    for e in _collapse_snapshots(manifest):
         size = e["bytes"]
         size_s = f"{size / 1e9:.2f} GB" if size >= 1e9 else f"{size / 1e6:.1f} MB"
         if size < 1e6:
@@ -464,11 +499,11 @@ def render_data_audit(
         rev = e["revision"]
         rows.append(
             {
-                "file": f"`{e['file']}`",
+                "file": f"`{e['file']}`" + (f" ({e['n_files']} files)" if "n_files" in e else ""),
                 "source": e["source_url_or_repo"].split("/ftp/")[0].split("/a2430")[0],
                 "revision": f"`{rev[:12]}`" if rev != "unpinned" else "unpinned",
                 "size": size_s,
-                "sha256 (first 12)": f"`{e['sha256'][:12]}`",
+                "sha256 (first 12)": f"`{e['sha256'][:12]}`" if e["sha256"] else "per file",
             }
         )
     out.extend(_table(pd.DataFrame(rows)))
@@ -511,7 +546,11 @@ def render_data_audit(
     acc = pd.DataFrame(
         [
             ("rows read", _n(news["rows_read"])),
-            ("rejected (malformed CSV or bad timestamp)", _n(news["rows_rejected"])),
+            (
+                "rejected (malformed CSV, bad timestamp, or date outside "
+                "2009-01-01..download date)",
+                _n(news["rows_rejected"]),
+            ),
             ("no ticker (general market news, not usable per stock)", _n(news["rows_null_ticker"])),
             ("empty title", _n(news["rows_empty_title"])),
             ("exact duplicates (same headline, ticker and timestamp)", _n(news["rows_duplicate"])),
@@ -533,8 +572,13 @@ def render_data_audit(
         "parallel scanner can split a file inside such a field and silently mangle rows."
     )
     w(
-        "- Timestamps must match exactly `YYYY-MM-DD HH:MM:SS`; anything else would be "
-        f"rejected and counted ({_n(news['rows_rejected_date'])} were)."
+        f"- Rejections by reason: malformed CSV: {_n(news['rows_rejected_csv'])}; "
+        f"bad timestamp format: {_n(news['rows_rejected_bad_format'])} (timestamps must match "
+        "exactly `YYYY-MM-DD HH:MM:SS`); "
+        f"date outside the valid range: {_n(news['rows_rejected_date'])} (the timestamp parsed "
+        "but is dated before 2009-01-01 or after the download date). A row is counted under "
+        "the first reason that applies (bad timestamp, then no ticker, then empty title, then "
+        "date range), so rows without a ticker or title are never date rejects."
     )
     w(
         "- Integrity check on the Nasdaq file's own row index: max + 1 = "
@@ -542,10 +586,12 @@ def render_data_audit(
         f"{_n(news['nasdaq_index_n_distinct'])}, so no row went missing in parsing."
     )
     w(
-        f"- When the daily panel is built, {_n(panel['rows_dropped_pre2009'])} row with an "
-        f"impossible date (before 2009) is dropped and {_n(panel['rows_unassigned'])} rows "
-        f"cannot be assigned to a trading session of the study calendar ({dev_y0}-{end_y}); "
-        "both are counted."
+        "- Impossible dates (such as the epoch placeholder 1969-12-31) are rejected at "
+        f"ingestion and counted in the {_n(news['rows_rejected_date'])} date-range rejections "
+        "above (when they have a ticker and a title). "
+        f"When the daily panel is built, {_n(panel['rows_unassigned'])} rows cannot be "
+        f"assigned to a trading session of the study calendar ({dev_y0}-{end_y}); "
+        "they are counted."
     )
     w("")
     w(
@@ -675,38 +721,104 @@ def render_data_audit(
         f"`nsa data ingest-prices` reads {_n(prices['files_read'])} per-ticker CSVs from the "
         f"FNSPID price ZIP and writes {_n(prices['tickers_written'])} tickers, "
         f"{_n(prices['rows_written'])} daily rows ({_n(prices['rows_read'])} read; "
-        f"{_n(prices['rows_rejected_nonpositive'])} rejected for a non-positive price, "
+        f"{_n(prices['rows_rejected_nonpositive'])} dropped for a non-positive close, high, low "
+        f"or adjusted close, "
         f"{_n(prices['rows_rejected_nan'])} for missing values, "
-        f"{_n(prices['rows_rejected_duplicate_date'])} for duplicate dates). "
-        f"{len(prices['tickers_empty'])} tickers had no valid row "
-        f"({', '.join(prices['tickers_empty'])}); {_n(prices['files_skipped'])} files were "
+        f"{_n(prices['rows_rejected_duplicate_date'])} for duplicate dates; a further "
+        f"{_n(prices['rows_open_set_nan'])} rows with a non-positive open were kept with the "
+        "open set to missing). "
+        f"{len(prices['tickers_empty'])} tickers had no valid row"
+        f"{_paren_list(prices['tickers_empty'])}; {_n(prices['files_skipped'])} files were "
         "unreadable."
     )
     w("")
+    kept = rejects[rejects["reason"] == "open_set_nan"]
     tot = int(nonpos["n_rows"].sum())
-    open_share = nonpos["n_open_le0"].sum() / tot
+    pre_2006 = nonpos.loc[nonpos["year"] < 2006, "n_rows"].sum() / tot
     study = nonpos[(nonpos["year"] >= dev_y0) & (nonpos["year"] < hold_y0)]
     study_t = study.groupby("ticker_raw")["n_rows"].sum().sort_values(ascending=False)
-    pre_2006 = nonpos.loc[nonpos["year"] < 2006, "n_rows"].sum() / tot
-    in_members = sorted(set(study_t.index.str.upper()) & set(cov["ticker"]))
+    kept_study = kept[(kept["year"] >= dev_y0) & (kept["year"] < hold_y0)]
+    in_members = sorted(
+        (set(study_t.index.str.upper()) | set(kept_study["ticker_raw"].str.upper()))
+        & set(cov["ticker"])
+    )
     members_s = (
-        "none of them was an S&P 500 member in that window"
+        "none of the affected tickers was an S&P 500 member in that window"
         if not in_members
         else f"S&P 500 members among them: {', '.join(in_members)}"
     )
     w(
-        f"**Non-positive prices.** {_pct(open_share)} of the rows rejected for a non-positive "
-        f"price have an opening price of zero or less; they come from "
-        f"{_n(nonpos['ticker_raw'].nunique())} tickers and {_pct(pre_2006)} are dated before "
-        f"2006. In the development window ({dev_y0}-{hold_y0 - 1}) only "
-        f"{_n(study['n_rows'].sum())} rows were rejected, in {len(study_t)} tickers "
-        f"({', '.join(study_t.index[:2])} account for {_n(study_t.iloc[:2].sum())}, of which "
-        f"{_n(study.loc[study['ticker_raw'].isin(study_t.index[:2]), 'n_open_le0'].sum())} "
-        f"have a non-positive open); {members_s}. Where a row is dropped, the next "
-        "close-to-close return silently spans two or more days. Plan 2 fix: set only `open` to "
-        "missing when it is non-positive and keep the close. Counts per ticker, year and reason "
-        "come from `nsa data price-rejects` (`results/price_rejects.csv`), which rescans the "
-        "price ZIP with the ingestion code."
+        "**Price policy for non-positive values.** A row with a non-positive close, high, low or "
+        "adjusted close is dropped and counted; a row whose only defect is a non-positive open "
+        "is kept with the open set to missing (its intraday and overnight returns are then "
+        "missing, its close-to-close return is unaffected). Nothing is interpolated. "
+        f"{_n(tot)} rows were dropped, from {_n(nonpos['ticker_raw'].nunique())} tickers "
+        f"({_pct(pre_2006)} dated before 2006); {_n(kept['n_rows'].sum())} rows were kept with a "
+        f"missing open, from {_n(kept['ticker_raw'].nunique())} tickers. In the development "
+        f"window ({dev_y0}-{hold_y0 - 1}) {_n(study['n_rows'].sum())} rows were dropped "
+        f"({len(study_t)} tickers) and {_n(kept_study['n_rows'].sum())} kept with a missing open "
+        f"({kept_study['ticker_raw'].nunique()} tickers); {members_s}. A missing trading day no "
+        "longer hides inside a return: `daily_returns` counts the NYSE sessions missed between "
+        "consecutive rows (`gap_sessions`) and marks the close-to-close return invalid when "
+        "any was missed; per-member counts are in `results/price_gaps_members.csv` "
+        "(`nsa data price-gaps`). Counts per ticker, year and reason come from "
+        "`nsa data price-rejects` (`results/price_rejects.csv`), which rescans the price ZIP "
+        "with the ingestion code."
+    )
+    w("")
+    splices = pd.read_csv(res / "vendor_splices.csv", dtype={"splice_date": str})
+    splice_s = "; ".join(
+        f"on {r.splice_date}, {_n(r.n_abs_gt_10pct)} of {_n(r.n_returns)} one-session "
+        f"returns exceed 10% in absolute value, against {_n(r.prev_n_abs_gt_10pct)} of "
+        f"{_n(r.prev_n_returns)} on the session before ({r.prev_session})"
+        for r in splices.itertuples(index=False)
+    )
+    w(
+        "**Vendor splices.** FNSPID joins downloads made at different times, so prices on either "
+        "side of a splice date are on different adjustment bases (for example AAPL closes at "
+        "364.11 on 2020-07-02 and at 93.46 on 2020-07-06, already adjusted for its August 2020 "
+        "split). Over the "
+        f"{_n(splices['n_files'].iloc[0]) if len(splices) else '0'} development members and "
+        f"FAANG (`nsa data vendor-splices`, `results/vendor_splices.csv`): {splice_s}. "
+        "`load_returns` marks the close-to-close and overnight returns of every file invalid on "
+        "these dates (`prices.vendor_splice_dates` in the config), whether or not Yahoo flags "
+        "them. Price levels, and probably volume, must not be compared across a splice date, so "
+        "level-based features must not span one. The jump check's `likely_split_k` is only a "
+        "diagnostic: a ratio such as MNST's k=2 on 2020-07-06 is its 2023 split leaking "
+        "backwards, and it must never be used to repair returns."
+    )
+    w("")
+    ext = pd.read_csv(res / "price_extension.csv", dtype={"snapshot": str})
+    ext = ext[ext["status"] != "not_needed"]  # membership ended with the file: nothing to add
+    done = ext[ext["status"] == "extended"]
+    left = ext[ext["status"] != "extended"]
+    left_s = "; ".join(
+        f"{status.replace('_', ' ').replace('missing on yahoo', 'not on Yahoo')}: "
+        + ", ".join(sorted(g["ticker"]))
+        for status, g in left.groupby("status")
+    )
+    snaps = ", ".join(sorted(done["snapshot"].dropna().unique())) or "none"
+    far = done.dropna(subset=["close_ratio"])
+    far = far.loc[[np.log(far["close_ratio"]).abs().idxmax()]] if len(far) else far
+    example = "".join(
+        f" (on {r.fnspid_last_date} {r.ticker}'s Yahoo close is {r.close_ratio:.4g} times "
+        "FNSPID's, a later split leaking back)"
+        for r in far.itertuples(index=False)
+        if abs(r.close_ratio - 1) > 0.01
+    )
+    w(
+        "**Truncated files, extended with Yahoo.** Many FNSPID price files stop in mid-2020 "
+        "although the company was still listed. "
+        f"{_n(len(done))} of the {_n(len(ext))} truncated files that needed it were extended "
+        f"with Yahoo ({_n(done['n_rows_added'].sum())} rows, snapshot {snaps}); "
+        f"{_n(len(left))} remain truncated" + (f" ({left_s})" if len(left) else "") + ". "
+        "Development members whose membership outlives their file, plus FAANG, are extended "
+        "to the day before the holdout (`nsa data extend-prices`, "
+        "`results/price_extension.csv`); the raw Yahoo bars are pinned in `data/raw/yahoo/` "
+        "with their sha256 in the manifest. FNSPID wins wherever both exist. The two sources "
+        "are adjusted as of different dates, so price levels are not comparable across the "
+        f"join{example}, and the close-to-close and overnight returns of each file's first "
+        "Yahoo day are invalid."
     )
     w("")
     w(
@@ -765,6 +877,29 @@ def render_data_audit(
         "universe and could add survivorship bias; on eligible members the two sources agree "
         "closely. Because single days can disagree, Plan 2 adds a split/jump check (flag days "
         "where the two sources' returns differ by more than 1%) before any return is used."
+    )
+    w("")
+    flags = pd.read_csv(res / "jump_flags.csv", comment="#")
+    mism = pd.read_csv(res / "jump_reference_mismatch.csv", comment="#")
+    jmiss = pd.read_csv(res / "jump_check_missing.csv", comment="#")
+    mism_s = ", ".join(
+        f"{r.ticker} ({_pct(r.flag_rate)} of {_n(r.n_compared)} days)"
+        for r in mism.itertuples(index=False)
+    )
+    w(
+        f"**Jump check.** `nsa data jump-check` flags {_n(len(flags))} days in "
+        f"{_n(flags['ticker'].nunique())} tickers where FNSPID and Yahoo close-to-close returns "
+        "differ by more than 1% (`results/jump_flags.csv`); `load_returns` marks them invalid. "
+        f"{_n(len(mism))} tickers are reference mismatches, more than 5% of compared days "
+        "flagged, i.e. Yahoo serves another or a merged company under the symbol"
+        + (f": {mism_s}" if len(mism) else "")
+        + ". Their flags are not applied (`results/jump_reference_mismatch.csv`). "
+        f"{_n(len(jmiss))} tickers returned nothing from Yahoo even after a slow one-symbol "
+        "second pass (`results/jump_check_missing.csv`, with yfinance's reason); their returns "
+        "have no Yahoo check. Accepted Yahoo symbol aliases (renamed companies) need at least 60 "
+        "common days, at least 95% of them with returns within 1% of FNSPID, and a correlation "
+        "above 0.99 once days differing by more than 10% are left out "
+        "(`nsa data yahoo-aliases`)."
     )
     w("")
 
@@ -1032,4 +1167,4 @@ def render_data_audit(
 
     out_md = Path(out_md)
     out_md.parent.mkdir(parents=True, exist_ok=True)
-    out_md.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
+    out_md.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")  # not in results/

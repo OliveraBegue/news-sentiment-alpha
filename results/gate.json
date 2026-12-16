@@ -8,5 +8,10 @@
     "min_frac": 0.3,
     "min_holdout_months": 18
   },
-  "config_hash": "2ab2c53bc63b"
+  "config_hash": "bcfc41854dfd",
+  "_meta": {
+    "commit": "3441e24",
+    "config_hash": "bcfc41854dfd",
+    "written_at": "2026-12-16T17:55:34+00:00"
+  }
 }

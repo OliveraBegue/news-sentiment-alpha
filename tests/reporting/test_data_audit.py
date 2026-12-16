@@ -6,6 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
+from nsa.config import load_settings
 from nsa.reporting.data_audit import SECTION_TITLES, collect_audit_inputs, render_data_audit
 
 
@@ -22,10 +23,11 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
         json.dumps(
             {
                 "rows_read": 100,
-                "rows_rejected": 0,
-                "rows_rejected_csv": 0,
-                "rows_rejected_date": 0,
-                "rows_null_ticker": 40,
+                "rows_rejected": 5,
+                "rows_rejected_csv": 1,
+                "rows_rejected_bad_format": 3,
+                "rows_rejected_date": 1,
+                "rows_null_ticker": 35,
                 "rows_empty_title": 0,
                 "rows_duplicate": 10,
                 "rows_written": 50,
@@ -45,6 +47,7 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
                 "tickers_empty": ["ZZZW"],
                 "rows_read": 1000,
                 "rows_rejected_nonpositive": 30,
+                "rows_open_set_nan": 7,
                 "rows_rejected_duplicate_date": 0,
                 "rows_rejected_nan": 1,
                 "rows_written": 969,
@@ -119,11 +122,11 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
         res / "price_rejects.csv",
         pd.DataFrame(
             {
-                "ticker_raw": ["OLD", "XYZ", "NN"],
-                "year": [1999, 2012, 2012],
-                "reason": ["nonpositive", "nonpositive", "nan"],
-                "n_rows": [25, 5, 1],
-                "n_open_le0": [25, 4, 0],
+                "ticker_raw": ["OLD", "XYZ", "NN", "XYZ"],
+                "year": [1999, 2012, 2012, 2013],
+                "reason": ["nonpositive", "nonpositive", "nan", "open_set_nan"],
+                "n_rows": [25, 5, 1, 7],
+                "n_open_le0": [25, 4, 0, 7],
             }
         ),
     )
@@ -135,6 +138,56 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
                 "source_file": ["All_external.csv", "nasdaq_exteral_data.csv"] * 4,
                 "n_rows_dev": [0, 10, 5, 1, 3, 2, 4, 0],
                 "n_rows_all": [0, 20, 5, 2, 3, 4, 4, 1],
+            }
+        ),
+    )
+    _write_csv(
+        res / "vendor_splices.csv",
+        pd.DataFrame(
+            {
+                "splice_date": ["2015-01-02", "2020-07-06"],
+                "prev_session": ["2014-12-31", "2020-07-02"],
+                "n_returns": [534, 413],
+                "n_abs_gt_10pct": [23, 111],
+                "prev_n_returns": [534, 518],
+                "prev_n_abs_gt_10pct": [0, 3],
+                "n_files": [587, 587],
+            }
+        ),
+    )
+    _write_csv(
+        res / "jump_flags.csv",
+        pd.DataFrame({"ticker": ["AAA", "AAA", "BBB"], "date": ["2020-01-02"] * 3}),
+    )
+    _write_csv(
+        res / "jump_reference_mismatch.csv",
+        pd.DataFrame(
+            {"ticker": ["CZR"], "n_compared": [2000], "n_flagged": [956], "flag_rate": [0.478]}
+        ),
+    )
+    _write_csv(
+        res / "jump_check_missing.csv",
+        pd.DataFrame(
+            {
+                "ticker": ["XLNX"],
+                "yahoo_symbol": ["XLNX"],
+                "reason": ["no_yahoo_data"],
+                "detail": ["empty: possibly delisted"],
+            }
+        ),
+    )
+    _write_csv(
+        res / "price_extension.csv",
+        pd.DataFrame(
+            {
+                "ticker": ["GOOGL", "NFLX", "XLNX", "OLD"],
+                "status": ["extended", "extended", "missing_on_yahoo", "not_needed"],
+                "fnspid_last_date": ["2020-04-01", "2020-06-19", "2020-07-02", "2020-07-02"],
+                "join_date": ["2020-04-02", "2020-06-22", None, None],
+                "last_added": ["2021-12-31", "2021-12-31", None, None],
+                "n_rows_added": [442, 387, 0, 0],
+                "snapshot": ["2026-12-02", "2026-12-02", None, None],
+                "close_ratio": [0.05, 0.1, None, None],
             }
         ),
     )
@@ -196,7 +249,6 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
         json.dumps(
             {
                 "rows_in": 50,
-                "rows_dropped_pre2009": 1,
                 "rows_unassigned": 4,
                 "rows_assigned": 45,
                 "rows_not_member_on_session": 20,
@@ -255,7 +307,18 @@ def _fixture_results(root: Path) -> tuple[Path, Path, Path]:
                     "sha256": "5d4c018036bd82ca821da71b7a9c0c7db3289642e0fc6f897ea69f4a0c5135c3",
                     "bytes": 5731397037,
                     "downloaded_at": "2026-11-30T22:07:32+00:00",
-                }
+                },
+                *(
+                    {
+                        "file": f"yahoo/2026-12-02/{t}.parquet",
+                        "source_url_or_repo": "yahoo",
+                        "revision": "2026-12-02",
+                        "sha256": "ab" * 32,
+                        "bytes": 30000,
+                        "downloaded_at": "2026-12-02T10:00:00+00:00",
+                    }
+                    for t in ["GOOGL", "NFLX"]
+                ),
             ]
         )
     )
@@ -300,6 +363,25 @@ def test_render_on_fixture_results(tmp_path):
     assert "25.0%" in text  # survivorship: 1 of 4 development members has no price file
     assert "MSFT is absent from `All_external.csv`" in text
     assert "META has `nasdaq_exteral_data.csv` rows only from the holdout onward." in text
+    # News rejections: one label for all three reasons, format and range reported separately.
+    assert "rejected (malformed CSV, bad timestamp, or date outside 2009-01-01..download date)" in (
+        text
+    )
+    assert "bad timestamp format: 3" in text and "date outside the valid range: 1" in text
+    assert (
+        "on 2020-07-06, 111 of 413 one-session returns exceed 10% in absolute value, against 3 "
+        "of 518 on the session before (2020-07-02)" in text
+    )
+    assert "must never be used to repair returns" in text
+    assert (
+        "2 of the 3 truncated files that needed it were extended with Yahoo (829 rows, "
+        "snapshot 2026-12-02); 1 remain truncated (not on Yahoo: XLNX)" in text
+    )
+    assert "on 2020-04-01 GOOGL's Yahoo close is 0.05 times FNSPID's" in text
+    assert "flags 3 days in 2 tickers" in text and "CZR (47.8% of 2,000 days)" in text
+    assert "1 tickers returned nothing from Yahoo" in text
+    # Yahoo snapshot files collapse to one manifest row per snapshot.
+    assert "`yahoo/2026-12-02/*.parquet` (2 files)" in text and "GOOGL.parquet" not in text
 
 
 def test_render_raises_when_an_artifact_is_missing(tmp_path):
@@ -348,7 +430,9 @@ def test_collect_audit_inputs(tmp_path):
     tmap = tmp_path / "ticker_map.yaml"
     tmap.write_text("renames:\n  - {from: FB, to: META, since: 2022-06-09}\n")
 
-    collect_audit_inputs(tmp_path / "news", prices, factors, res, ticker_map_path=tmap)
+    collect_audit_inputs(
+        tmp_path / "news", prices, factors, res, settings=load_settings(), ticker_map_path=tmap
+    )
 
     by_year = pd.read_csv(res / "news_by_year_source.csv")
     assert by_year.to_dict("records") == [
@@ -367,6 +451,9 @@ def test_collect_audit_inputs(tmp_path):
     assert set(mega["ticker"]) == {"MSFT", "AAPL", "AMZN", "META"}
     info = json.loads((res / "audit_inputs.json").read_text())
     assert info["price_files"] == {"n_files": 3, "n_lowercase_stems": 1}
+    assert {"commit", "config_hash", "written_at"} <= set(info["_meta"])
+    for name in ("news_by_year_source", "megacap_news_by_source", "member_price_availability"):
+        assert (res / f"{name}.csv.meta.json").is_file(), name
     assert info["factors"]["first_date"] == "2015-01-02"
     assert info["factors"]["n_rows"] == 2
     assert info["headline_ticker_pairs"] == [
@@ -378,3 +465,22 @@ def test_collect_audit_inputs(tmp_path):
             "n_distinct_headlines": 2,
         }
     ]
+
+
+def test_render_omits_parentheses_when_no_ticker_is_empty(tmp_path):
+    res, manifest, tmap = _fixture_results(tmp_path / "e")
+    rep_path = res / "ingest_prices_report.json"
+    rep = json.loads(rep_path.read_text())
+    rep["tickers_empty"] = []
+    rep_path.write_text(json.dumps(rep))
+    out_md = tmp_path / "e" / "out.md"
+    render_data_audit(
+        res,
+        out_md,
+        tmp_path / "e" / "figs",
+        manifest_path=manifest,
+        ticker_map_path=tmap,
+        report_date=date(2026, 12, 1),
+    )
+    text = out_md.read_text(encoding="utf-8")
+    assert "0 tickers had no valid row;" in text and "()" not in text

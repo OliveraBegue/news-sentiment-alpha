@@ -1,0 +1,73 @@
+{
+  "source": "Task 9 slow tests test_onnx_fp32_parity / test_onnx_int8_parity (5,000 development headlines, seed 2026, reference PyTorch fp32) and their diagnostics; Task 10 run log. Recorded from .superpowers/sdd/2026-12-01-plan2-cleaning-scoring/task-9-report.md and task-10-report.md, not re-run.",
+  "n_titles": 5000,
+  "thresholds": {
+    "p99_abs_diff": 0.02,
+    "pearson": 0.99
+  },
+  "fp32": {
+    "p99_abs_diff": 2.38e-06,
+    "max_abs_diff": 7.54e-06,
+    "mean_abs_diff": 2.87e-07,
+    "pearson": 0.99999999999935,
+    "argmax_agreement": 1.0
+  },
+  "int8": {
+    "p99_abs_diff": 0.892,
+    "max_abs_diff": 1.252,
+    "mean_abs_diff": 0.177,
+    "pearson": 0.887,
+    "argmax_agreement": 0.854
+  },
+  "int8_variants_p99_range": [
+    0.79,
+    0.92
+  ],
+  "int8_single_group_p99": {
+    "query projections only": 0.034,
+    "key projections only": 0.041,
+    "value projections only": 0.126,
+    "FFN intermediate only": 0.257
+  },
+  "int8_titles_per_s": {
+    "unsorted": 35,
+    "length_sorted": 83
+  },
+  "runs": [
+    {
+      "run": 1,
+      "scored": 32000,
+      "titles_per_s": "62.8 -> 60.0",
+      "ended": "interrupted"
+    },
+    {
+      "run": 2,
+      "scored": 112000,
+      "titles_per_s": "61.5 -> 45.0",
+      "ended": "session died"
+    },
+    {
+      "run": 3,
+      "scored": 480000,
+      "titles_per_s": "54.0 -> 55.7",
+      "ended": "session died"
+    },
+    {
+      "run": 4,
+      "scored": 0,
+      "titles_per_s": "-",
+      "ended": "launch blocked (SAC)"
+    },
+    {
+      "run": 5,
+      "scored": 79208,
+      "titles_per_s": "59.7 -> 61.0",
+      "ended": "completed"
+    }
+  ],
+  "_meta": {
+    "commit": "62fdf7f",
+    "config_hash": "bcfc41854dfd",
+    "written_at": "2026-12-16T18:02:01+00:00"
+  }
+}
