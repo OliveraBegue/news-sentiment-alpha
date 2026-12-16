@@ -298,9 +298,61 @@ def part_fingerprint(path: Path) -> dict:
     return json.loads(meta[_META_KEY])["fingerprint"]
 
 
-def load_scores(settings: Settings, method: str, columns: list[str] | None = None) -> pd.DataFrame:
-    """All cached scores of ``method`` (one row per ``headline_hash``)."""
+_QUANTIZATION = {"fp32": "none", "int8": "dynamic-int8"}
+
+
+def pinned_fingerprint(settings: Settings, method: str) -> dict:
+    """The fingerprint entries the config pins: LM ``dictionary_sha256``
+    (``text.lm_dictionary_sha256``); FinBERT ``repo``, ``revision`` and ``quantization``
+    (``text.finbert_repo``, ``text.finbert_revision``, ``text.finbert_precision``)."""
     _check_method(method)
+    cfg = settings.text
+    if method == "lm":
+        return {"dictionary_sha256": cfg.lm_dictionary_sha256}
+    return {
+        "repo": cfg.finbert_repo,
+        "revision": cfg.finbert_revision,
+        "quantization": _QUANTIZATION.get(cfg.finbert_precision, cfg.finbert_precision),
+    }
+
+
+def cache_fingerprint(settings: Settings, method: str) -> dict | None:
+    """The one fingerprint of the cached parts of ``method`` (``None`` for an empty cache).
+
+    Raises :class:`ScoreCacheMismatchError` when the parts carry more than one fingerprint, or
+    when it disagrees with :func:`pinned_fingerprint` (scores made off the pinned model or
+    dictionary are never used).
+    """
+    directory = cache_dir(settings, method)
+    parts = _parts(directory)
+    if not parts:
+        return None
+    seen = {_fp_json(part_fingerprint(p)) for p in parts}
+    if len(seen) > 1:
+        raise ScoreCacheMismatchError(f"{directory} holds parts with more than one fingerprint")
+    fp = part_fingerprint(parts[0])
+    bad = {
+        k: {"cache": fp.get(k), "pinned": v}
+        for k, v in pinned_fingerprint(settings, method).items()
+        if fp.get(k) != v
+    }
+    if bad:
+        raise ScoreCacheMismatchError(f"{directory} was not scored under the pinned config: {bad}")
+    return fp
+
+
+def load_scores(
+    settings: Settings, method: str, columns: list[str] | None = None, *, verify: bool = True
+) -> pd.DataFrame:
+    """All cached scores of ``method`` (one row per ``headline_hash``).
+
+    ``verify`` (default) first checks the cache with :func:`cache_fingerprint` (one fingerprint,
+    matching the config's pinned FinBERT revision or LM dictionary sha256). Only the scoring
+    run itself, which compares parts with its own scorer, passes ``verify=False``.
+    """
+    _check_method(method)
+    if verify:
+        cache_fingerprint(settings, method)
     parts = _parts(cache_dir(settings, method))
     if not parts:
         return pd.DataFrame(columns=columns or KEY_COLUMNS)
@@ -451,8 +503,9 @@ def _score_locked(
     # Only now (lock held, fingerprint accepted) remove temp files left by a killed run.
     for stray in directory.glob(".part-*.tmp"):
         stray.unlink()
-    cached = load_scores(settings, method, columns=["headline_hash"])["headline_hash"]
-    cached_set = set(cached)
+    # Parts were just checked against this scorer's own fingerprint.
+    cached = load_scores(settings, method, columns=["headline_hash"], verify=False)
+    cached_set = set(cached["headline_hash"])
     if candidates is None:
         candidates = load_scope(settings)
     candidates = candidates.drop_duplicates("headline_hash")

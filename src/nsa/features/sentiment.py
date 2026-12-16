@@ -237,9 +237,18 @@ def extra_hashes(rows: pd.DataFrame, cached: set[str], *, rate: float = 50.0) ->
 # --------------------------------------------------------------------------------------------
 
 
+def score_fingerprints(settings: Settings) -> dict:
+    """Fingerprint of each score cache (``lm``, ``finbert``), checked against the pinned
+    config (:func:`nsa.text.scoring.cache_fingerprint`); copied into the panel report."""
+    from nsa.text.scoring import cache_fingerprint
+
+    return {m: cache_fingerprint(settings, m) for m in ("lm", "finbert")}
+
+
 def score_table(settings: Settings) -> pd.DataFrame:
     """Long ``headline_hash, method, score`` from the Task 10 cache (``lm``, ``lm_headline``,
-    ``finbert``)."""
+    ``finbert``). Each cache is first checked against the config's pinned FinBERT revision and
+    LM dictionary sha256 (``load_scores`` raises ``ScoreCacheMismatchError`` otherwise)."""
     from nsa.text.scoring import load_scores
 
     lm = load_scores(settings, "lm", columns=["headline_hash", "lm_score", "lm_score_headline"])
@@ -356,6 +365,7 @@ __all__ = [
     "build_sentiment",
     "daily_panel",
     "extra_hashes",
+    "score_fingerprints",
     "score_table",
     "shift_nasdaq_dateonly",
     "summary_table",

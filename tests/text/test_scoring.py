@@ -77,7 +77,8 @@ TITLES = [f"headline number {i} about company {i % 3}" for i in range(10)]
 
 
 def _cache(settings: Settings, method: str = "lm") -> pd.DataFrame:
-    return scoring.load_scores(settings, method)
+    # Fake scorers carry no pinned fingerprint: skip the config check.
+    return scoring.load_scores(settings, method, verify=False)
 
 
 def _part_files(settings: Settings, method: str = "lm") -> list[Path]:
@@ -359,7 +360,7 @@ def test_duplicate_hash_across_parts_is_corruption(settings):
     first = directory / "part-00000.parquet"
     (directory / "part-00002.parquet").write_bytes(first.read_bytes())  # same hashes again
     with pytest.raises(scoring.ScoreCacheCorruptError, match="duplicate headline_hash"):
-        scoring.load_scores(settings, "lm")
+        scoring.load_scores(settings, "lm", verify=False)
     assert not issubclass(scoring.ScoreCacheCorruptError, scoring.ScoreCacheMismatchError)
 
 
@@ -401,3 +402,102 @@ def test_build_scorer_finbert_sets_hf_offline(settings, monkeypatch):
     monkeypatch.setenv("HF_HUB_OFFLINE", "0")
     scoring.build_scorer(settings, "finbert")
     assert seen["offline"] == "0"
+
+
+# --------------------------------------------------------------------------------------------
+# Pinned fingerprints (config) on load
+# --------------------------------------------------------------------------------------------
+
+
+class PinnedScorer(FakeScorer):
+    def __init__(self, fp: dict) -> None:
+        super().__init__()
+        self.fp = fp
+
+    def fingerprint(self) -> dict:
+        return dict(self.fp)
+
+
+def _pinned_fp(settings: Settings, method: str, **override) -> dict:
+    cfg = settings.text
+    if method == "lm":
+        fp = {"scorer": "loughran-mcdonald", "dictionary_sha256": cfg.lm_dictionary_sha256}
+    else:
+        fp = {"repo": cfg.finbert_repo, "revision": cfg.finbert_revision, "quantization": "none"}
+    return {**fp, **override}
+
+
+@pytest.mark.parametrize("method", ["lm", "finbert"])
+def test_load_scores_accepts_the_pinned_fingerprint(settings, method):
+    cands = _candidates(TITLES[:3])
+    fp = _pinned_fp(settings, method)
+    scoring.score_headlines(settings, method, scorer=PinnedScorer(fp), candidates=cands)
+    assert len(scoring.load_scores(settings, method)) == 3
+    assert scoring.cache_fingerprint(settings, method) == fp
+
+
+@pytest.mark.parametrize(
+    ("method", "override"),
+    [
+        ("lm", {"dictionary_sha256": "0" * 64}),
+        ("finbert", {"revision": "deadbeef"}),
+        ("finbert", {"quantization": "dynamic-int8"}),
+        ("finbert", {"repo": "someone/else"}),
+    ],
+)
+def test_load_scores_refuses_a_cache_scored_off_the_pinned_config(settings, method, override):
+    cands = _candidates(TITLES[:3])
+    fp = _pinned_fp(settings, method, **override)
+    scoring.score_headlines(settings, method, scorer=PinnedScorer(fp), candidates=cands)
+    with pytest.raises(scoring.ScoreCacheMismatchError, match="pinned config"):
+        scoring.load_scores(settings, method)
+    with pytest.raises(scoring.ScoreCacheMismatchError, match="pinned config"):
+        scoring.cache_fingerprint(settings, method)
+
+
+def test_load_scores_refuses_mixed_fingerprints(settings):
+    fp = _pinned_fp(settings, "lm")
+    scoring.score_headlines(
+        settings, "lm", scorer=PinnedScorer(fp), candidates=_candidates(TITLES[:3])
+    )
+    # A part written under another (also pinned-compatible) fingerprint.
+    other = {**fp, "negation_window": 99}
+    part = scoring.cache_dir(settings, "lm") / "part-00000.parquet"
+    frame = pd.read_parquet(part)
+    scoring._write_part(
+        frame.assign(headline_hash=frame["headline_hash"] + "x"),
+        part.with_name("part-00001.parquet"),
+        {"fingerprint": other},
+    )
+    with pytest.raises(scoring.ScoreCacheMismatchError, match="more than one fingerprint"):
+        scoring.load_scores(settings, "lm")
+
+
+def test_score_table_and_panel_report_carry_the_fingerprints(settings):
+    from nsa.features import sentiment
+
+    for method in ("lm", "finbert"):
+        scorer = PinnedScorer(_pinned_fp(settings, method))
+        base = scorer.score
+
+        def score(titles, base=base, method=method):
+            out = base(titles)
+            if method == "lm":
+                out["lm_score"] = out["score"]
+                out["lm_score_headline"] = out["score"]
+            return out
+
+        scorer.score = score
+        scoring.score_headlines(settings, method, scorer=scorer, candidates=_candidates(TITLES))
+    table = sentiment.score_table(settings)
+    assert set(table["method"]) == {"lm", "lm_headline", "finbert"}
+    fps = sentiment.score_fingerprints(settings)
+    assert fps == {m: _pinned_fp(settings, m) for m in ("lm", "finbert")}
+    # A cache scored off the pinned model is refused by score_table itself.
+    bad = scoring.cache_dir(settings, "finbert") / "part-00000.parquet"
+    frame = pd.read_parquet(bad)
+    bad.unlink()
+    off = {**_pinned_fp(settings, "finbert"), "revision": "other"}
+    scoring._write_part(frame, bad, {"fingerprint": off})
+    with pytest.raises(scoring.ScoreCacheMismatchError):
+        sentiment.score_table(settings)
