@@ -21,14 +21,13 @@ import pandas as pd
 
 from nsa.config import Settings
 from nsa.data import loaders
-from nsa.data.calendar import assign_session
+from nsa.data.calendar import news_sessions
 from nsa.data.coverage import panel_sessions
 from nsa.data.universe import TickerMap
 from nsa.text.names import title_names_company
 
 NEWS_COLUMNS = ["ts_source", "ticker_raw", "headline_hash", "source_file"]
 _KEYS = ["headline_hash", "session"]
-_END_OF_DAY = pd.Timedelta(hours=23, minutes=59, seconds=59)
 # Upper bounds of the n_tickers buckets reported in the distribution table.
 BUCKETS: list[tuple[str, int, float]] = [
     ("1", 1, 1),
@@ -48,23 +47,10 @@ def key_news(
 ) -> pd.DataFrame:
     """Add ``session`` (first session the headline may feed) and ``ticker`` (canonical id).
 
-    Same session rule as ``nsa.data.coverage.build_news_daily``. Rows outside ``sessions``
-    get ``NaT``. Distinct stamps and raw tickers are mapped once.
+    Session rule: :func:`nsa.data.calendar.news_sessions`. Rows outside ``sessions`` get
+    ``NaT``. Distinct stamps and raw tickers are mapped once.
     """
-    cfg = settings.news
-    stamps = pd.to_datetime(news["ts_source"]).astype("datetime64[ns]")
-    if cfg.date_only_convention:
-        # End of day D in market time: never before the cutoff, so it rolls to the next session.
-        days = stamps.dt.normalize()
-        uniq = pd.Series(days.dropna().unique()).astype("datetime64[ns]")
-        mapped = assign_session(
-            uniq + _END_OF_DAY, sessions, cfg.market_tz, cfg.cutoff, cfg.market_tz
-        )
-        session = days.map(dict(zip(uniq, mapped, strict=True)))
-    else:
-        uniq = pd.Series(stamps.dropna().unique()).astype("datetime64[ns]")
-        mapped = assign_session(uniq, sessions, cfg.source_tz, cfg.cutoff, cfg.market_tz)
-        session = stamps.map(dict(zip(uniq, mapped, strict=True)))
+    session = news_sessions(news["ts_source"], sessions, settings.news)
     return news.assign(
         session=session.astype("datetime64[ns]"),
         ticker=ticker_map.canonical_series(news["ticker_raw"]),

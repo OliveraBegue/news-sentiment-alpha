@@ -16,14 +16,13 @@ import numpy as np
 import pandas as pd
 
 from nsa.config import Settings
-from nsa.data.calendar import assign_session, trading_sessions
+from nsa.data.calendar import news_sessions, trading_sessions
 from nsa.data.loaders import news_query
 from nsa.data.universe import DEFAULT_TICKER_MAP, TickerMap
 
 SOURCE_PREFIX = "n_headlines_"
 _KNOWN_SOURCES = {"All_external.csv": "all_external", "nasdaq_exteral_data.csv": "nasdaq"}
 _NEWS_COLUMNS = ["ts_source", "ticker_raw", "headline_hash", "publisher", "source_file"]
-_END_OF_DAY = pd.Timedelta(hours=23, minutes=59, seconds=59)
 
 
 def source_slug(source_file: str) -> str:
@@ -97,10 +96,9 @@ def build_news_daily(
     headline_hash, publisher, source_file`` (other columns are never read). Aggregation runs in
     DuckDB; only distinct timestamps and tickers are mapped in pandas.
 
-    Session assignment: with ``settings.news.date_only_convention`` every headline stamped on
-    calendar date D counts as published at the end of D in ``market_tz`` and feeds the first
-    session strictly after D. Otherwise ``assign_session`` is applied to ``ts_source`` read in
-    ``settings.news.source_tz`` with ``settings.news.cutoff``.
+    Session assignment: :func:`nsa.data.calendar.news_sessions` (with
+    ``settings.news.date_only_convention`` a headline stamped on calendar date D feeds the first
+    session strictly after D).
 
     Invalid dates are rejected at ingestion (``ingest_news``), so no date filter is applied here.
     Output columns: ``session,
@@ -125,14 +123,7 @@ def build_news_daily(
     rows_in = con.sql(f"SELECT count(*) FROM {src}").fetchall()[0][0]
 
     keys = con.sql("SELECT DISTINCT _key AS key FROM kept WHERE _key IS NOT NULL").df()
-    stamps = keys["key"].astype("datetime64[ns]")
-    if cfg.date_only_convention:
-        # End of day D in market time: never before the cutoff, so it rolls to the next session.
-        keys["session"] = assign_session(
-            stamps + _END_OF_DAY, sessions, cfg.market_tz, cfg.cutoff, cfg.market_tz
-        )
-    else:
-        keys["session"] = assign_session(stamps, sessions, cfg.source_tz, cfg.cutoff, cfg.market_tz)
+    keys["session"] = news_sessions(keys["key"], sessions, cfg)
     keys["key"] = keys["key"].astype("datetime64[ns]")
     con.register("keymap", keys.dropna(subset=["session"]))
 
