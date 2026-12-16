@@ -228,11 +228,14 @@ def test_onnx_fp32_parity():
     """Canonical scorer (ONNX fp32, length-sorted batches) vs PyTorch fp32.
 
     Thresholds (plan, Review Focus 3): p99 of |delta(p_pos - p_neg)| < 0.02 and Pearson
-    correlation > 0.99.
+    correlation > 0.99. fp32 also gets tight regression guards (measured p99 2.4e-6, argmax
+    100%) so an onnxruntime or exporter change that moves scores is caught.
     """
     stats = _real_parity("fp32")
     assert stats["p99_abs_diff"] < 0.02
     assert stats["pearson"] > 0.99
+    assert stats["p99_abs_diff"] < 1e-4
+    assert stats["argmax_agreement"] >= 0.999
 
 
 @pytest.mark.slow

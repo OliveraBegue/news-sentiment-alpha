@@ -1103,7 +1103,11 @@ def text_benchmark(
                         models[prec], tok, cfg.max_length, batch, n_threads, sort_by_length=sort
                     )
                     scorer.score(titles[:batch])  # warm-up
-                    row = {"precision": prec, **finbert.benchmark(scorer, titles)}
+                    row = {
+                        "run_idx": len(rows),
+                        "precision": prec,
+                        **finbert.benchmark(scorer, titles),
+                    }
                     rows.append(row)
                     typer.echo(
                         f"{prec} threads={n_threads} batch={batch} sort={sort}: "

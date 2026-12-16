@@ -2,4 +2,5 @@
 
 from nsa.cli import app
 
-app(prog_name="nsa")
+if __name__ == "__main__":
+    app(prog_name="nsa")
