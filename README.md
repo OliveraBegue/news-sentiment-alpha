@@ -1,7 +1,7 @@
 # news-sentiment-alpha
 
-> Status: Plan 1 (data layer) done. Next: sentiment scoring and a Phase 1 audit of the original
-> thesis.
+> Status: Plan 1 (data layer) and Plan 2 (cleaning and headline scoring) done. Next: Plan 3,
+> a Phase 1 audit of the original thesis.
 
 **Research question:** Does daily news sentiment contain information about future stock returns
 that is not already in prices, once all look-ahead is removed — and does it survive as a tradable
@@ -62,6 +62,32 @@ so they can change if Yahoo changes its data. A fresh download can be verified a
 committed [`results/raw_manifest.json`](results/raw_manifest.json) (file, source, revision,
 SHA-256, size): run `nsa data manifest` and compare the two files. The Fama-French files are
 not version-pinned, so their checksums can legitimately differ.
+
+### Cleaning and scoring (Plan 2)
+
+The [scoring audit](reports/scoring_audit.md) covers the headline scope and filters, the
+Loughran-McDonald and FinBERT scorers (ONNX parity, speed), how far the two agree, the score
+distribution by year and news source, the date-stamp test and the price fixes. All its
+statistics cover the development period only, and it contains no return figures. On Windows,
+use `uv run python -m nsa` where `nsa` is blocked by Smart App Control.
+
+```
+uv run nsa data price-gaps
+uv run nsa data listing-segments
+uv run nsa data vendor-splices
+uv run nsa data jump-check                 # needs network (Yahoo Finance)
+uv run nsa data extend-prices              # needs network the first time (pinned snapshot after)
+uv run nsa text repeated-headlines
+uv run nsa text export-finbert             # pinned ProsusAI/finbert revision -> ONNX fp32
+uv run nsa text score --method lm          # seconds
+uv run nsa text score --method finbert     # about 3-4 h on a laptop CPU; resumable
+uv run nsa text build-sentiment
+uv run nsa text build-sentiment --shift-nasdaq-dateonly
+uv run nsa report scoring
+```
+
+Learning notes: [FinBERT vs a lexicon](docs/learning/finbert-vs-lexicon.md) and
+[why int8 quantization failed here](docs/learning/quantization.md).
 
 ## License
 
