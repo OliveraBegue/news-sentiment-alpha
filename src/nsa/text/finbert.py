@@ -6,8 +6,8 @@ and sequence axes, then also writes a dynamic-int8 copy with
 length-sorted batches (``text.finbert_precision: fp32``): it matches PyTorch fp32, while the
 int8 copy fails the parity test and is kept only as an option (docs/data_notes.md, FinBERT).
 Both files carry the model's label order (read from ``config.id2label``, never assumed) in
-their ONNX metadata, and :class:`FinBertScorer` reads it from there. Probabilities come out in that order; the headline score is
-``p_pos - p_neg`` (:func:`polarity`).
+their ONNX metadata, and :class:`FinBertScorer` reads it from there.
+Probabilities come out in that order; the headline score is ``p_pos - p_neg`` (:func:`polarity`).
 
 Model files go to ``data/interim/models/`` (ignored by git), named by revision.
 """
