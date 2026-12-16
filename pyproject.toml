@@ -38,7 +38,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
-    "hypothesis>=6.170.27",
+    "hypothesis>=6.150,<6.156",  # pure-python wheels; 6.156+ ships a native .pyd that Smart App Control blocks
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
