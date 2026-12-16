@@ -10,5 +10,10 @@
     "all_external": "All_external.csv",
     "nasdaq": "nasdaq_exteral_data.csv"
   },
-  "config_hash": "551ca590163b"
+  "config_hash": "bcfc41854dfd",
+  "_meta": {
+    "commit": "3441e24",
+    "config_hash": "bcfc41854dfd",
+    "written_at": "2026-12-16T17:55:34+00:00"
+  }
 }

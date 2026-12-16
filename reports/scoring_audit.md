@@ -1,6 +1,6 @@
 # Scoring audit (Plan 2)
 
-Generated 2026-12-16 from `results/` (commit `c875ed1`, config hash `a86faf79ce10`) by `nsa report scoring`.
+Generated 2026-12-16 from `results/` (commit `4f14ea2`, config hash `bcfc41854dfd`) by `nsa report scoring`.
 
 **Every figure and table covers development sessions only (sessions before 2022-01-01).** Holdout headlines are scored and sit in the cache and the panel behind the holdout guard, but no holdout-year statistic is shown here. The only figures that include holdout years are bookkeeping counts of what was processed (headlines scored, scope rows, duplicates, price rows), each marked *all years*. The report reads no prices or returns and contains no future-return figure.
 
@@ -8,6 +8,8 @@ Generated 2026-12-16 from `results/` (commit `c875ed1`, config hash `a86faf79ce1
 
 - Scoring scope (Task 10): **600,348** distinct headlines (`headline_hash`) with a development session, on S&P 500 members plus FAANG, mapped to a trading session and kept by the Task 7 repeated-headline rule (703,208 scored in total, *all years*).
 - Scope rows (headline x ticker x session, *all years*): 779,754; the panel drops 195 duplicate rows (same headline, ticker and session; *all years*).
+- Ticker reuse: 0 scope rows (*all years*) fell inside a foreign listing segment of the ticker's price file (an unrelated earlier company on the same symbol) and were dropped before the abn_score baselines.
+- 82.0% of development ticker-sessions are on a ticker that was an S&P 500 member that session (`is_member`); the rest are tickers before they joined or after they left the index, including reused symbols (WTW before 2022 is Weight Watchers), or FAANG names outside it (`is_faang`). The panel keeps them; Plans 3 and 4 filter on `is_member`.
 - Repeated-headline rule (Víctor, 2026-12-03): keep a row when its headline sits on one canonical ticker in the session, or on 2-3 tickers and the title names the attached company. Development rows removed, joint counting over both sources:
 
 | source | rows in | removed | share removed | rescued (n=2-3, names company) |
@@ -54,7 +56,7 @@ Pooled panel (one row per ticker and session with at least one headline):
 | fp32 (canonical) | 2.4e-06 | 7.5e-06 | 1.000000 | 100.0% |
 | dynamic int8 (rejected) | 0.892 | 1.252 | 0.887 | 85.4% |
 
-- Every int8 variant tried fails (p99 0.79-0.92). Quantizing one projection group at a time: query projections only 0.034; key projections only 0.041; value projections only 0.126; FFN intermediate only 0.257. See `docs/learning/quantization.md`.
+- Every int8 variant tried fails (p99 0.79-0.92). Quantizing one projection group at a time: query projections only 0.034; key projections only 0.041; value projections only 0.126; FFN intermediate only 0.257. These variant numbers come from scratch diagnostics and are not reproducible from the repo (only the default int8 row above is, through the slow parity test). See `docs/learning/quantization.md`.
 - Benchmark (fp32, titles/s, `results/finbert_benchmark.csv`):
 
 | threads | batch | length-sorted | unsorted |

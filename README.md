@@ -120,6 +120,16 @@ extension, alias proposals, scoring) are deliberately not re-run for an unrelate
 different hash therefore means "written under another configuration", not "stale"; the commit
 in the same stamp says which code wrote it.
 
+Hashes in `results/` at the end of Plan 2 (2026-12-16):
+
+| config hash | written by | artifacts |
+|---|---|---|
+| `bcfc41854dfd` | current configuration (Plan 2 fix wave) | `build-panel`, `unmatched-tickers`, `price-rejects`, `listing-segments`, `report data-audit` and `report scoring` summaries, `build-sentiment` reports |
+| `a86faf79ce10` | FinBERT benchmark and scoring run (Tasks 9-10) | `finbert_benchmark.csv`, `scoring_report.json` |
+| `6707fd004fee` | repeated-headline rule (Plan 2, Task 7, 2026-12-03) | `repeated_headlines*.csv` |
+| `af0607f95991` | price checks and time-zone audit re-run (Plan 2, Tasks 5-5b, 2026-12-03) | `jump_*.csv`, `price_extension.csv`, `yahoo_alias_candidates.csv`, `vendor_splices.csv`, `price_gaps_members.csv`, `tz_audit/*.csv` |
+| none | written before every writer used `write_artifact` | `ingest_*_report.json`, `price_crosscheck*.csv` (network; the code now stamps them on the next run); `raw_manifest.json` is deliberately a plain list, compared byte for byte with a fresh download |
+
 Learning notes: [FinBERT vs a lexicon](docs/learning/finbert-vs-lexicon.md) and
 [why int8 quantization failed here](docs/learning/quantization.md).
 

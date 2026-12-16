@@ -4,6 +4,74 @@
   "sd_zero_tolerance": 1e-12,
   "scope_rows": 779754,
   "scope_hashes": 703208,
+  "score_fingerprints": {
+    "lm": {
+      "scorer": "loughran-mcdonald",
+      "dictionary_sha256": "e2d1328682bab7d2187684fb9f5420bb730401c9eefc00daf835edd203f4859d",
+      "n_positive": 347,
+      "n_negative": 2345,
+      "negators": [
+        "neither",
+        "never",
+        "no",
+        "nobody",
+        "none",
+        "not"
+      ],
+      "negation_window": 3,
+      "headline_stopwords": [
+        "alliance",
+        "despite",
+        "disclosed",
+        "exclusive",
+        "volatility"
+      ],
+      "headline_masks": [
+        "\\bbest buy\\b",
+        "\\bstrong[- ]buy\\b",
+        "\\bterms not disclosed\\b",
+        "\\bterms disclosed\\b"
+      ]
+    },
+    "finbert": {
+      "onnx_file": "finbert-0bc2ac10dda6-fp32.onnx",
+      "onnx_sha256": "9129a024e70748eeb410f2ba76e89f90c406a25c81f185e6ddbe8aa7790dac2a",
+      "repo": "ProsusAI/finbert",
+      "revision": "0bc2ac10dda6929bcb1f77ccc43c7ec5c424f031",
+      "quantization": "none",
+      "labels": [
+        "positive",
+        "negative",
+        "neutral"
+      ],
+      "max_length": 64,
+      "onnxruntime": "1.32.0",
+      "tokenizers": "0.23.3",
+      "transformers": "5.24.1",
+      "torch": "2.15.0+cpu"
+    }
+  },
+  "foreign_segments": {
+    "rows_dropped": 0,
+    "by_ticker": {},
+    "spans": [
+      {
+        "ticker": "BHF",
+        "start": "2007-09-11",
+        "end": "2015-12-29"
+      },
+      {
+        "ticker": "CARR",
+        "start": "2007-12-27",
+        "end": "2018-02-28"
+      },
+      {
+        "ticker": "HWM",
+        "start": "2019-10-03",
+        "end": "2020-02-27"
+      }
+    ]
+  },
   "shift": {
     "rows_shifted": 146158,
     "rows_past_last_session": 0,
@@ -26,8 +94,8 @@
     }
   },
   "_meta": {
-    "commit": "c875ed1",
-    "config_hash": "a86faf79ce10",
-    "written_at": "2026-12-16T17:10:53+00:00"
+    "commit": "62fdf7f",
+    "config_hash": "bcfc41854dfd",
+    "written_at": "2026-12-16T18:00:49+00:00"
   }
 }
