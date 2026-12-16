@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import numpy as np
@@ -286,3 +287,98 @@ def test_finbert_adapter_maps_labels():
     np.testing.assert_allclose(out["p_neg"], 0.2)
     np.testing.assert_allclose(out["score"], 0.1, atol=1e-6)
     assert (out["model_revision"] == "0bc2ac10dda6xxxx").all()
+
+
+# --------------------------------------------------------------------------------------------
+# Cache safety (Task 10 review minors)
+# --------------------------------------------------------------------------------------------
+
+
+def _snapshot(directory: Path) -> dict[str, bytes]:
+    return {p.name: p.read_bytes() for p in sorted(directory.iterdir())}
+
+
+def test_run_lock_refuses_concurrent_run(settings):
+    cands = _candidates(TITLES)
+    directory = scoring.cache_dir(settings, "lm")
+    directory.mkdir(parents=True)
+    (directory / ".lock").write_text("12345", encoding="utf-8")
+    fake = FakeScorer()
+    with pytest.raises(scoring.ScoreCacheLockedError, match="lock"):
+        scoring.score_headlines(settings, "lm", scorer=fake, candidates=cands)
+    assert fake.calls == []
+    assert [p.name for p in directory.iterdir()] == [".lock"]  # the other run's lock is kept
+
+
+def test_run_lock_released_after_success_and_failure(settings):
+    cands = _candidates(TITLES)
+    directory = scoring.cache_dir(settings, "lm")
+    scoring.score_headlines(settings, "lm", scorer=FakeScorer(), candidates=cands, limit=3)
+    assert not (directory / ".lock").exists()
+    with pytest.raises(RuntimeError, match="simulated crash"):
+        scoring.score_headlines(
+            settings, "lm", scorer=FakeScorer(fail_on_call=1), candidates=cands, chunk_size=3
+        )
+    assert not (directory / ".lock").exists()
+
+
+def test_write_part_refuses_to_overwrite(settings, tmp_path):
+    frame = pd.DataFrame({"headline_hash": ["a"], "title_norm": ["t"], "score": [1.0]})
+    path = tmp_path / "part-00000.parquet"
+    scoring._write_part(frame, path, {"fingerprint": {}})
+    before = path.read_bytes()
+    with pytest.raises(FileExistsError):
+        scoring._write_part(frame.assign(score=2.0), path, {"fingerprint": {}})
+    assert path.read_bytes() == before
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["part-00000.parquet"]
+
+
+def test_duplicate_hash_across_parts_is_corruption(settings):
+    cands = _candidates(TITLES)
+    scoring.score_headlines(settings, "lm", scorer=FakeScorer(), candidates=cands, chunk_size=5)
+    directory = scoring.cache_dir(settings, "lm")
+    first = directory / "part-00000.parquet"
+    (directory / "part-00002.parquet").write_bytes(first.read_bytes())  # same hashes again
+    with pytest.raises(scoring.ScoreCacheCorruptError, match="duplicate headline_hash"):
+        scoring.load_scores(settings, "lm")
+    assert not issubclass(scoring.ScoreCacheCorruptError, scoring.ScoreCacheMismatchError)
+
+
+def test_refused_run_leaves_folder_unchanged(settings):
+    cands = _candidates(TITLES)
+    scoring.score_headlines(settings, "lm", limit=4, scorer=FakeScorer("v1"), candidates=cands)
+    directory = scoring.cache_dir(settings, "lm")
+    (directory / ".part-00009.parquet.tmp").write_bytes(b"maybe another run's temp file")
+    before = _snapshot(directory)
+    with pytest.raises(scoring.ScoreCacheMismatchError):
+        scoring.score_headlines(settings, "lm", scorer=FakeScorer("v2"), candidates=cands)
+    assert _snapshot(directory) == before
+
+
+def test_build_scorer_finbert_sets_hf_offline(settings, monkeypatch):
+    from nsa.text import finbert
+
+    monkeypatch.delenv("HF_HUB_OFFLINE", raising=False)
+    seen = {}
+
+    def fake_tokenizer(repo, revision):
+        seen["offline"] = os.environ.get("HF_HUB_OFFLINE")
+        return object()
+
+    class Inner:
+        labels = ["positive", "negative", "neutral"]
+
+        def __init__(self, *a, **k):
+            pass
+
+    monkeypatch.setattr(finbert, "ensure_onnx", lambda s: Path("model.onnx"))
+    monkeypatch.setattr(finbert, "load_tokenizer", fake_tokenizer)
+    monkeypatch.setattr(finbert, "FinBertScorer", Inner)
+    monkeypatch.setattr(finbert, "model_fingerprint", lambda m, max_length: {"revision": "x"})
+    scorer = scoring.build_scorer(settings, "finbert")
+    assert isinstance(scorer, scoring.FinBertCacheScorer)
+    assert seen["offline"] == "1"
+    # An explicit user setting is respected.
+    monkeypatch.setenv("HF_HUB_OFFLINE", "0")
+    scoring.build_scorer(settings, "finbert")
+    assert seen["offline"] == "0"

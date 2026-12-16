@@ -21,6 +21,12 @@ Fingerprint: each part's Parquet metadata stores the scorer's fingerprint (FinBE
 whose fingerprint differs from any cached part raises :class:`ScoreCacheMismatchError` and
 writes nothing: scores from different models are never mixed, and nothing is silently
 rescored or overwritten. Move the old folder away to rescore.
+
+Safety: a run holds an exclusive lock file ``.lock`` in the cache folder (created with
+``O_CREAT | O_EXCL``, removed when the run ends), so two runs never write the same folder; a
+part is never written over an existing one; stray temporary files are removed only after the
+fingerprint check passes, so a refused run leaves the folder as it was. A ``headline_hash``
+present in two parts is reported as :class:`ScoreCacheCorruptError`.
 """
 
 from __future__ import annotations
@@ -28,7 +34,8 @@ from __future__ import annotations
 import json
 import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
@@ -58,10 +65,19 @@ CANDIDATE_COLUMNS = ["headline_hash", "title_norm", "first_session"]
 DEFAULT_CHUNK = {"lm": 100_000, "finbert": 16_000}
 _META_KEY = b"nsa_scores"
 _PART_GLOB = "part-*.parquet"
+_LOCK_NAME = ".lock"
 
 
 class ScoreCacheMismatchError(RuntimeError):
     """A cached part was scored under another fingerprint than the current scorer's."""
+
+
+class ScoreCacheCorruptError(RuntimeError):
+    """The cache holds the same ``headline_hash`` in more than one row (e.g. in two parts)."""
+
+
+class ScoreCacheLockedError(RuntimeError):
+    """Another scoring run holds the cache folder's lock file."""
 
 
 class Scorer(Protocol):
@@ -150,6 +166,8 @@ def build_scorer(settings: Settings, method: str, *, threads: int = 8, batch_siz
             raise ValueError(f"{path}: sha256 {sha} differs from the pinned dictionary")
         lm = load_lm(path)
         return LMScorer(lm, lm_fingerprint(sha, lm))
+    # The model is pinned and cached locally: never reach the Hub during a scoring run.
+    os.environ.setdefault("HF_HUB_OFFLINE", "1")
     from nsa.text import finbert
 
     model = finbert.ensure_onnx(settings)
@@ -253,12 +271,18 @@ def load_scores(settings: Settings, method: str, columns: list[str] | None = Non
         return pd.DataFrame(columns=columns or KEY_COLUMNS)
     out = pd.concat([pd.read_parquet(p, columns=columns) for p in parts], ignore_index=True)
     if "headline_hash" in out and not out["headline_hash"].is_unique:
-        raise ScoreCacheMismatchError(f"duplicate headline_hash in {cache_dir(settings, method)}")
+        n_dup = int(out["headline_hash"].duplicated().sum())
+        raise ScoreCacheCorruptError(
+            f"duplicate headline_hash in {cache_dir(settings, method)} ({n_dup:,} repeated rows)"
+        )
     return out
 
 
 def _write_part(frame: pd.DataFrame, path: Path, meta: dict) -> None:
-    """Write ``frame`` to ``path`` atomically (temporary file, then rename)."""
+    """Write ``frame`` to ``path`` atomically (temporary file, then rename).
+
+    Refuses (``FileExistsError``) to replace an existing part: parts are never overwritten.
+    """
     table = pa.Table.from_pandas(frame, preserve_index=False)
     table = table.replace_schema_metadata(
         {**(table.schema.metadata or {}), _META_KEY: json.dumps(meta, default=str).encode()}
@@ -266,10 +290,31 @@ def _write_part(frame: pd.DataFrame, path: Path, meta: dict) -> None:
     tmp = path.with_name(f".{path.name}.tmp")
     try:
         pq.write_table(table, tmp)
+        if path.exists():
+            raise FileExistsError(f"{path} already exists; cache parts are never overwritten")
         os.replace(tmp, path)
     finally:
         if tmp.exists():
             tmp.unlink()
+
+
+@contextmanager
+def _run_lock(directory: Path) -> Iterator[None]:
+    """Hold ``directory/.lock`` (exclusive create) for the duration of a run."""
+    lock = directory / _LOCK_NAME
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except FileExistsError:
+        raise ScoreCacheLockedError(
+            f"{lock} exists: another scoring run is using {directory}. If no run is active "
+            "(a killed run leaves its lock behind), delete the lock file and retry."
+        ) from None
+    try:
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        yield
+    finally:
+        lock.unlink(missing_ok=True)
 
 
 # --------------------------------------------------------------------------------------------
@@ -326,7 +371,8 @@ def score_headlines(
     ``candidates`` (default :func:`load_scope`) and ``scorer`` (default :func:`build_scorer`)
     can be injected. Titles that are missing or blank are never scored and count as
     ``n_failed``. ``progress`` receives a dict after each chunk. Raises
-    :class:`ScoreCacheMismatchError` if a cached part has another fingerprint.
+    :class:`ScoreCacheMismatchError` if a cached part has another fingerprint and
+    :class:`ScoreCacheLockedError` if another run holds the cache lock.
     """
     _check_method(method)
     if limit is not None and limit < 0:
@@ -337,11 +383,26 @@ def score_headlines(
     t0 = time.perf_counter()
     if scorer is None:
         scorer = build_scorer(settings, method)
-    fingerprint = scorer.fingerprint()
     directory = cache_dir(settings, method)
     directory.mkdir(parents=True, exist_ok=True)
-    for stray in directory.glob(".part-*.tmp"):
-        stray.unlink()
+    with _run_lock(directory):
+        return _score_locked(
+            settings, method, scorer, directory, candidates, limit, chunk_size, progress, t0
+        )
+
+
+def _score_locked(
+    settings: Settings,
+    method: str,
+    scorer: Scorer,
+    directory: Path,
+    candidates: pd.DataFrame | None,
+    limit: int | None,
+    chunk_size: int,
+    progress: Callable[[dict], None] | None,
+    t0: float,
+) -> ScoringReport:
+    fingerprint = scorer.fingerprint()
     parts = _parts(directory)
     for part in parts:
         if _fp_json(part_fingerprint(part)) != _fp_json(fingerprint):
@@ -350,6 +411,9 @@ def score_headlines(
                 f"({part_fingerprint(part)} vs {fingerprint}); refusing to mix scores. "
                 f"Move {directory} away to rescore."
             )
+    # Only now (lock held, fingerprint accepted) remove temp files left by a killed run.
+    for stray in directory.glob(".part-*.tmp"):
+        stray.unlink()
     cached = load_scores(settings, method, columns=["headline_hash"])["headline_hash"]
     cached_set = set(cached)
     if candidates is None:

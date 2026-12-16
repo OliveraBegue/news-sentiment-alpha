@@ -1135,13 +1135,16 @@ def text_score(
     Scope: distinct headlines with a session on S&P 500 members (dev_start..data_end) plus
     FAANG, after the repeated-headline rule. Reads headlines only (no prices or returns).
     Already cached headlines are skipped; a cache scored under another model fingerprint is
-    refused. Writes results/scoring_report.json (entries of other methods are kept).
+    refused. Writes results/scoring_report.json (entries of other methods are kept; each entry
+    has its own commit and written_at).
     """
     import sys
     import time
+    from datetime import UTC, datetime
 
     import pandas as pd
 
+    from nsa import artifacts
     from nsa.artifacts import write_artifact
     from nsa.config import load_settings
     from nsa.text import scoring
@@ -1186,6 +1189,11 @@ def text_score(
         entry = rep.to_dict()
         if m == "finbert":
             entry.update(threads=threads, batch_size=batch_size)
+        # Each method entry carries its own provenance: entries kept from earlier runs keep theirs.
+        entry.update(
+            commit=artifacts._git_commit(),
+            written_at=datetime.now(UTC).isoformat(timespec="seconds"),
+        )
         report[m] = entry
         typer.echo(json.dumps({k: v for k, v in entry.items() if k != "fingerprint"}, default=str))
     out = write_artifact(
