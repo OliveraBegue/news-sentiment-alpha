@@ -1205,3 +1205,51 @@ def text_score(
         settings,
     )
     typer.echo(f"wrote {out}")
+
+
+@text_app.command("build-sentiment")
+def text_build_sentiment(
+    shift_nasdaq_dateonly: Annotated[
+        bool,
+        typer.Option(
+            "--shift-nasdaq-dateonly",
+            help="Robustness: move Nasdaq 2009-2019 date-only stamps one day later before "
+            "session assignment; writes sentiment_daily_shift.parquet only.",
+        ),
+    ] = False,
+    variant_counts: Annotated[
+        bool,
+        typer.Option(help="Count the extra hashes the n<=3 and no-filter variants would need."),
+    ] = True,
+) -> None:
+    """Build the daily sentiment panel from the score cache (data/processed/sentiment_daily*).
+
+    Headlines in scoring scope only (no prices or returns); methods lm, lm_headline, finbert.
+    Writes results/sentiment_panel_report.json (or sentiment_panel_shift_report.json) and, for
+    the canonical panel, results/sentiment_panel_summary.csv.
+    """
+    import sys
+
+    from nsa.artifacts import write_artifact
+    from nsa.config import load_settings
+    from nsa.features import sentiment
+
+    settings = load_settings()
+
+    def log(msg: str) -> None:
+        typer.echo(msg)
+        sys.stdout.flush()
+
+    report = sentiment.build_sentiment(
+        settings,
+        shift_nasdaq=shift_nasdaq_dateonly,
+        variant_counts=variant_counts and not shift_nasdaq_dateonly,
+        log=log,
+    )
+    name = (
+        "sentiment_panel_shift_report.json"
+        if shift_nasdaq_dateonly
+        else ("sentiment_panel_report.json")
+    )
+    out = write_artifact(report, settings.paths.results / name, settings)
+    typer.echo(f"wrote {out}")

@@ -75,6 +75,21 @@ def news_daily_path(settings: Settings) -> Path:
     return settings.paths.processed / "news_daily.parquet"
 
 
+SENTIMENT_FILES = {
+    "daily": "sentiment_daily.parquet",
+    "by_source": "sentiment_daily_by_source.parquet",
+    "shift": "sentiment_daily_shift.parquet",
+}
+
+
+def sentiment_path(settings: Settings, variant: str = "daily") -> Path:
+    """Daily sentiment panel: ``daily`` (canonical), ``by_source`` or ``shift`` (Nasdaq
+    2009-2019 date-only stamps moved one day later; robustness)."""
+    if variant not in SENTIMENT_FILES:
+        raise ValueError(f"variant must be one of {sorted(SENTIMENT_FILES)}, got {variant!r}")
+    return settings.paths.processed / SENTIMENT_FILES[variant]
+
+
 def factors_path(settings: Settings) -> Path:
     return settings.paths.processed / "factors_daily.parquet"
 
@@ -319,6 +334,18 @@ def load_factors(
     df = pd.read_parquet(factors_path(settings))
     flat = _guarded(df.reset_index(), guard, "date", truncate)
     return flat.set_index("date")
+
+
+def load_sentiment(
+    settings: Settings, guard: HoldoutGuard, *, variant: str = "daily", truncate: bool = False
+) -> pd.DataFrame:
+    """The daily sentiment panel (:func:`sentiment_path`), guarded on ``session``.
+
+    Sentiment carries no returns, but holdout sessions stay behind the guard so later plans
+    cannot use holdout sentiment rows without unlocking.
+    """
+    df = pd.read_parquet(sentiment_path(settings, variant))
+    return _guarded(df, guard, "session", truncate)
 
 
 def factor_calendar(path: Path) -> tuple[pd.DatetimeIndex, list[str]]:

@@ -487,3 +487,38 @@ def test_price_gaps_command_writes_artifact(tmp_path, monkeypatch):
         0,
     ]
     assert (root / "results" / "price_gaps_members.csv.meta.json").is_file()
+
+
+# --------------------------------------------------------------------------- sentiment panel
+
+
+@pytest.mark.parametrize(
+    ("variant", "name"),
+    [
+        ("daily", "sentiment_daily.parquet"),
+        ("by_source", "sentiment_daily_by_source.parquet"),
+        ("shift", "sentiment_daily_shift.parquet"),
+    ],
+)
+def test_load_sentiment_guards_on_session(settings, guard, variant, name):
+    p = settings.paths.processed
+    p.mkdir(parents=True)
+    pd.DataFrame(
+        {
+            "session": pd.to_datetime(["2021-12-31", "2022-01-03"]).astype("datetime64[ns]"),
+            "ticker": ["AAA", "AAA"],
+            "method": ["lm", "lm"],
+            "mean_score": [0.1, 0.2],
+        }
+    ).to_parquet(p / name, index=False)
+    assert loaders.sentiment_path(settings, variant) == p / name
+    with pytest.raises(HoldoutLockedError):
+        loaders.load_sentiment(settings, guard, variant=variant)
+    assert len(loaders.load_sentiment(settings, guard, variant=variant, truncate=True)) == 1
+    guard.unlock("test", config_hash(settings))
+    assert len(loaders.load_sentiment(settings, guard, variant=variant)) == 2
+
+
+def test_load_sentiment_rejects_unknown_variant(settings, guard):
+    with pytest.raises(ValueError, match="variant"):
+        loaders.load_sentiment(settings, guard, variant="nofilter")

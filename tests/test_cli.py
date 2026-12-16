@@ -50,3 +50,29 @@ def test_text_score_stamps_each_method_entry(tmp_path, monkeypatch):
     assert methods["lm"]["commit"] == "def5678"
     assert methods["lm"]["written_at"].startswith("20")
     assert methods["finbert"] == old["methods"]["finbert"]  # untouched entry keeps its stamp
+
+
+def test_text_build_sentiment_writes_report(tmp_path, monkeypatch):
+    import json
+
+    import nsa.config
+    from nsa.features import sentiment
+
+    s = nsa.config.load_settings()
+    s = s.model_copy(update={"paths": s.paths.model_copy(update={"results": tmp_path})})
+    monkeypatch.setattr(nsa.config, "load_settings", lambda: s)
+    calls = []
+
+    def fake_build(settings, *, shift_nasdaq, variant_counts, log):
+        calls.append((shift_nasdaq, variant_counts))
+        return {"scope_rows": 3}
+
+    monkeypatch.setattr(sentiment, "build_sentiment", fake_build)
+    result = CliRunner().invoke(app, ["text", "build-sentiment"])
+    assert result.exit_code == 0, result.output
+    report = json.loads((tmp_path / "sentiment_panel_report.json").read_text(encoding="utf-8"))
+    assert report["scope_rows"] == 3 and "_meta" in report
+    result = CliRunner().invoke(app, ["text", "build-sentiment", "--shift-nasdaq-dateonly"])
+    assert result.exit_code == 0, result.output
+    assert (tmp_path / "sentiment_panel_shift_report.json").exists()
+    assert calls == [(False, True), (True, False)]

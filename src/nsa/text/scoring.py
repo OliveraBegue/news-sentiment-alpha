@@ -206,36 +206,71 @@ def scope_table(keyed: pd.DataFrame, universe: set[str]) -> pd.DataFrame:
     return out[CANDIDATE_COLUMNS]
 
 
-def load_scope(settings: Settings) -> pd.DataFrame:
-    """:func:`scope_table` of all headlines (via ``nsa.data.loaders``) after the configured
-    repeated-headline rule; members over ``[dates.dev_start, dates.data_end]`` plus FAANG."""
+SCOPE_VARIANTS = ("rule", "max3", "nofilter")
+ROW_COLUMNS = ["headline_hash", "ticker", "session", "source_file", "ts_source", "ticker_raw"]
+
+
+def load_scope_keyed(settings: Settings) -> tuple[pd.DataFrame, set[str]]:
+    """All keyed headline rows (via ``nsa.data.loaders``; ``session`` and canonical ``ticker``
+    over ``[dates.dev_start, dates.data_end]``, titles included) and the ticker universe
+    (members over that window plus FAANG). Headlines only: no prices or returns."""
     from nsa.data import loaders
     from nsa.data.coverage import membership_panel, panel_sessions
-    from nsa.data.download import sp500_names_path
     from nsa.data.universe import load_constituents
     from nsa.text import repeats
-    from nsa.text.names import load_name_table
 
-    cfg = settings.text
     tmap = loaders.ticker_map(settings)
     sessions = panel_sessions(settings.dates.dev_start, settings.dates.data_end)
     columns = [*repeats.NEWS_COLUMNS, "title", "title_norm"]
     keyed = repeats.load_keyed_news(settings, sessions=sessions, ticker_map=tmap, columns=columns)
-    rescue = cfg.repeated_headline_rescue_max if cfg.repeated_headline_rescue else None
+    members = membership_panel(
+        load_constituents(loaders.constituents_path(settings)), sessions, tmap
+    )
+    members = members[members["session"] >= pd.Timestamp(settings.dates.dev_start)]
+    return keyed, scope_universe(members)
+
+
+def scope_rows(
+    settings: Settings,
+    keyed: pd.DataFrame,
+    universe: set[str],
+    *,
+    variant: str = "rule",
+    columns: list[str] | None = ROW_COLUMNS,
+) -> pd.DataFrame:
+    """Rows of ``keyed`` kept by the repeated-headline filter, with a session and a ticker in
+    ``universe``. ``variant``: ``rule`` (configured ``text.repeated_headline_*``, canonical),
+    ``max3`` (n_tickers <= 3, no rescue) or ``nofilter``. ``n_tickers`` is counted on the whole
+    of ``keyed``, as :func:`nsa.text.repeats.filter_repeated` requires."""
+    from nsa.data.download import sp500_names_path
+    from nsa.text import repeats
+    from nsa.text.names import load_name_table
+
+    if variant not in SCOPE_VARIANTS:
+        raise ValueError(f"variant must be one of {SCOPE_VARIANTS}, got {variant!r}")
+    cfg = settings.text
+    if variant == "rule":
+        max_tickers = cfg.repeated_headline_max_tickers
+        rescue = cfg.repeated_headline_rescue_max if cfg.repeated_headline_rescue else None
+    else:
+        max_tickers, rescue = (3 if variant == "max3" else None), None
     names = None
     if rescue is not None:
         raw = settings.paths.raw
         names = load_name_table(
             [sp500_names_path(raw, c) for c in settings.sources.sp500_names_commits]
         )
-    kept, _ = repeats.filter_repeated(
-        keyed, cfg.repeated_headline_max_tickers, rescue_max=rescue, name_table=names
-    )
-    members = membership_panel(
-        load_constituents(loaders.constituents_path(settings)), sessions, tmap
-    )
-    members = members[members["session"] >= pd.Timestamp(settings.dates.dev_start)]
-    return scope_table(kept, scope_universe(members))
+    kept, _ = repeats.filter_repeated(keyed, max_tickers, rescue_max=rescue, name_table=names)
+    kept = kept[kept["session"].notna() & kept["ticker"].isin(universe)]
+    return kept[columns] if columns is not None else kept
+
+
+def load_scope(settings: Settings) -> pd.DataFrame:
+    """:func:`scope_table` of all headlines (via ``nsa.data.loaders``) after the configured
+    repeated-headline rule; members over ``[dates.dev_start, dates.data_end]`` plus FAANG."""
+    keyed, universe = load_scope_keyed(settings)
+    rows = scope_rows(settings, keyed, universe, columns=None)
+    return scope_table(rows, universe)
 
 
 # --------------------------------------------------------------------------------------------
