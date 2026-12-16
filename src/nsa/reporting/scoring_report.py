@@ -566,10 +566,10 @@ def _universe_lines(panel_rep: dict) -> list[str]:
     if member is not None:
         out.append(
             f"- {_pct(member['lm'])} of development ticker-sessions are on a ticker that was an "
-            "S&P 500 member that session (`is_member`); the rest are FAANG names outside the "
-            "index or tickers outside their membership spell, including reused symbols (WTW "
-            "before 2022 is Weight Watchers). The panel keeps them; Plans 3 and 4 filter on "
-            "`is_member`."
+            "S&P 500 member that session (`is_member`); the rest are tickers before they joined "
+            "or after they left the index, including reused symbols (WTW before 2022 is Weight "
+            "Watchers), or FAANG names outside it (`is_faang`). The panel keeps them; Plans 3 and "
+            "4 filter on `is_member`."
         )
     return out
 
@@ -795,7 +795,9 @@ def render_scoring_report(
         f"- Every int8 variant tried fails (p99 {rng[0]:.2f}-{rng[1]:.2f}). Quantizing one "
         "projection group at a time: "
         + "; ".join(f"{k} {v:.3f}" for k, v in groups.items())
-        + ". See `docs/learning/quantization.md`.",
+        + ". These variant numbers come from scratch diagnostics and are not reproducible from "
+        "the repo (only the default int8 row above is, through the slow parity test). See "
+        "`docs/learning/quantization.md`.",
         "- Benchmark (fp32, titles/s, `results/finbert_benchmark.csv`):",
         "",
     ]
