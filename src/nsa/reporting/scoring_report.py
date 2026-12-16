@@ -859,6 +859,23 @@ def render_scoring_report(
         L += ["- **Flagged jumps:** " + "; ".join(flagged) + "."]
     else:
         L += ["- No year-over-year change meets the jump rule."]
+    biggest = []
+    for col, name in (("lm_mean", "LM mean"), ("finbert_mean", "FinBERT mean")):
+        for source in (ALL_EXT, NASDAQ, ALL):
+            g = dist[dist["source"] == source].sort_values("year")
+            g = g[g["year"].diff() == 1].assign(delta=g[col].diff())
+            if g.empty or g["delta"].isna().all():
+                continue
+            r = g.loc[g["delta"].abs().idxmax()]
+            biggest.append(
+                f"{name}, {_label(source)} {int(r['year']) - 1}->{int(r['year'])} {r['delta']:+.3f}"
+            )
+    if biggest:
+        L += [
+            "- Largest year-over-year change per source (whether flagged or not): "
+            + "; ".join(biggest)
+            + "."
+        ]
     both = dist[dist["source"].isin([ALL_EXT, NASDAQ])]
     wide = both.pivot_table(
         index="year",

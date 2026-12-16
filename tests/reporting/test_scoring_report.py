@@ -381,6 +381,7 @@ def test_render_reports_key_numbers(tmp_path):
     for text in ("703,208", "600,348", "779,754", "146,158", "203", "2.4e-06", "0.892"):
         assert text in md
     assert "max |abn_score| 71.0" in md  # from scoring_abn_summary.csv (development)
+    assert "Largest year-over-year change per source" in md
 
 
 @pytest.mark.parametrize("artifact", sr.REQUIRED_ARTIFACTS)
