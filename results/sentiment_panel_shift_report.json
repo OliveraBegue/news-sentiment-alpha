@@ -9,7 +9,11 @@
     "rows_past_last_session": 0,
     "rows_in": 779754,
     "duplicates_dropped": 203,
-    "missing_scores": 0,
+    "missing_scores": {
+      "finbert": 0,
+      "lm": 0,
+      "lm_headline": 0
+    },
     "n_rows": {
       "finbert": 436292,
       "lm": 436292,
@@ -22,8 +26,8 @@
     }
   },
   "_meta": {
-    "commit": "3ef8e57",
+    "commit": "7fe0d24",
     "config_hash": "a86faf79ce10",
-    "written_at": "2026-12-16T16:21:20+00:00"
+    "written_at": "2026-12-16T16:36:36+00:00"
   }
 }
