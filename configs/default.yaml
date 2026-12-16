@@ -7,15 +7,17 @@ paths:
   reports: reports
 
 dates:
-  # PROVISIONAL: dev_start and data_end stay as is until the Task 11 coverage audit.
+  # Study window used by Plans 1 and 2 (coverage gate: reports/data_audit.md): development
+  # sessions from dev_start, holdout from holdout_start, data through data_end.
   dev_start: 2010-01-01
   holdout_start: 2022-01-01
   data_end: 2023-12-31
 
 news:
-  # UNDETERMINED: UTC is a placeholder, not evidence of UTC. Task 7 audit (results/tz_audit/):
-  # ~99% of timestamps are date-only and the reaction test ties UTC vs America/New_York, so
-  # the time zone of the remaining timed rows is unidentifiable.
+  # UNDETERMINED: UTC is a placeholder, not evidence of UTC. Plan 1 time-zone audit
+  # (`nsa data tz-audit`, results/tz_audit/): ~99% of timestamps are date-only and the reaction
+  # test ties UTC vs America/New_York, so the time zone of the remaining timed rows is
+  # unidentifiable.
   # Signal construction treats all timestamps as date-only (controller ruling, see
   # docs/data_notes.md).
   source_tz: UTC
@@ -58,7 +60,10 @@ text:
   # docs/data_notes.md, FinBERT).
   finbert_precision: fp32
   max_length: 64
-  batch_size: 64
+  # FinBERT batch size, default of `nsa text score` (fastest measured setting, 57.6 titles/s with
+  # 8 threads and length-sorted batches; results/finbert_benchmark.csv). Speed only: fp32 scores
+  # do not depend on it beyond float rounding.
+  batch_size: 128
   # sha256 of data/raw/lm/Loughran-McDonald_MasterDictionary_1993-2025.csv (Task 8; Google
   # Drive file 1iq2RUf8qGFEAk1g8wQntP3habOnR3fXF, not versioned upstream). `nsa data download`
   # refuses a file with another checksum.
